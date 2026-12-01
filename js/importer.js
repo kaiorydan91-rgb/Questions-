@@ -87,8 +87,28 @@ function linkedQuestionIdsFromTextBase(item) {
 
 function normalizeQuestion(raw, packageMeta = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Há um item de questão que não é um objeto válido.');
-  const subject = str(raw.subject ?? raw.materia);
-  const area = str(raw.area) || SUBJECT_AREA[subject] || '';
+  let subject = str(raw.subject ?? raw.materia);
+  const rawArea = str(raw.area ?? raw.areaConhecimento ?? raw.area_conhecimento);
+  const subjectByNormalizedName = value => {
+    const key = normalizeSearch(value);
+    return Object.keys(SUBJECT_AREA).find(name => normalizeSearch(name) === key) || '';
+  };
+  const normalizedSubject = subjectByNormalizedName(subject);
+  if (normalizedSubject) subject = normalizedSubject;
+  const areaAsSubject = subjectByNormalizedName(rawArea);
+  if (!SUBJECT_AREA[subject] && areaAsSubject) subject = areaAsSubject;
+  const normalizeArea = value => {
+    const key = normalizeSearch(value);
+    return ({
+      'linguagens': 'Linguagens', 'linguagens e suas tecnologias': 'Linguagens',
+      'ciencias humanas': 'Ciências Humanas', 'ciencias humanas e suas tecnologias': 'Ciências Humanas',
+      'ciencias da natureza': 'Ciências da Natureza', 'ciencias da natureza e suas tecnologias': 'Ciências da Natureza',
+      'exatas': 'Exatas', 'matematica': 'Exatas'
+    })[key] || '';
+  };
+  // Subject mapping is authoritative: Português always belongs to Linguagens,
+  // including packages that accidentally put the subject in the area field.
+  const area = SUBJECT_AREA[subject] || (areaAsSubject ? SUBJECT_AREA[areaAsSubject] : '') || normalizeArea(rawArea) || '';
   const rawType = str(raw.type ?? raw.questionType ?? raw.tipo).toLowerCase();
   const type = ['true_false', 'verdadeiro_falso', 'vf'].includes(rawType) ? 'true_false'
     : ['assertion_set', 'multiple_assertions', 'afirmacoes', 'assercoes'].includes(rawType) ? 'assertion_set'
