@@ -92,6 +92,130 @@ function normalizeSubjectName(value) {
   const key = normalizeSearch(value);
   return Object.keys(SUBJECT_AREA).find(name => normalizeSearch(name) === key) || SUBJECT_ALIASES[key] || '';
 }
+function normalizeAlternativeImagePosition(value) {
+  const raw = str(value) || 'statement';
+  const match = raw.match(/^(?:options?|alternatives?|alternativas?|alt|opcao|opção)(?:\s*[:_.-]\s*|\s+)([A-Z])(?:\b|$)/i);
+  if (match) return `option:${match[1].toUpperCase()}`;
+  return /^[A-Z]$/i.test(raw) ? `option:${raw.toUpperCase()}` : raw;
+}
+
+const IMAGE_PATH_KEYS = ['file','fileName','filename','file_name','path','arquivo','arquivoImagem','imagemArquivo','imageFile','image_file','imagePath','image_path','imageUrl','image_url','url','src','href','name','filePath','file_path'];
+const IMAGE_ID_KEYS = ['id','assetId','asset_id','imageId','image_id','imagemId','imagem_id','imageAssetId','image_asset_id'];
+function imageDescriptor(value) {
+  if (typeof value === 'string') {
+    const fileName = str(value);
+    if (!fileName || /^(?:https?:|data:|blob:)/i.test(fileName)) return null;
+    // A bare identifier (without a path or extension) may refer to a ZIP file
+    // named <assetId>.<ext>. Preserve it as both ID and lookup key.
+    const looksLikeFile = /[\\/]/.test(fileName) || /\.(?:png|jpe?g|webp|gif|svg)$/i.test(fileName);
+    return looksLikeFile ? { fileName } : { assetId: fileName, fileName };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  let fileName = IMAGE_PATH_KEYS.map(key => str(value[key])).find(Boolean) || '';
+  if (/^(?:https?:|data:|blob:)/i.test(fileName)) fileName = '';
+  const assetId = IMAGE_ID_KEYS.map(key => str(value[key])).find(Boolean) || '';
+  if (!fileName && !assetId) return null;
+  return { assetId, fileName, alt: str(value.alt ?? value.description ?? value.descricao), caption: str(value.caption ?? value.legenda), kind: str(value.kind ?? value.tipo), essential: value.essential === true || value.essential === 'true' || value.essencial === true };
+}
+function alternativeEntries(raw) {
+  const source = raw?.alternatives ?? raw?.options ?? raw?.alternativas;
+  if (Array.isArray(source)) return source.map((value, index) => [LETTERS[index] || `O${index + 1}`, value]);
+  return Object.entries(source || {});
+}
+function normalizeImagePositionFromRef(item) {
+  const explicit = str(item.position ?? item.posicao);
+  if (explicit) return normalizeAlternativeImagePosition(explicit);
+  const option = str(item.option ?? item.alternative ?? item.alternativa ?? item.alternativeKey ?? item.alternative_key ?? item.letter ?? item.letra);
+  if (option) {
+    const normalized = normalizeAlternativeImagePosition(option);
+    if (/^option:[A-Z]$/i.test(normalized)) return `option:${normalized.split(':')[1].toUpperCase()}`;
+    const match = option.match(/^([A-Z])$/i);
+    if (match) return `option:${match[1].toUpperCase()}`;
+  }
+  return 'statement';
+}
+function collectAlternativeImageReferences(raw, questionId, images, alternativeContent) {
+  const safeId = String(questionId || 'NOID').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const normalizePath = value => String(value || '').replace(/\\/g, '/').replace(/^\.\//, '').toLocaleLowerCase('en-US');
+  const add = (descriptor, letter, index) => {
+    const ref = imageDescriptor(descriptor);
+    if (!ref) return;
+    const assetId = ref.assetId || `ALT-${safeId}-${letter}-${index + 1}`;
+    const image = {
+      assetId, fileName: ref.fileName || assetId, position: `option:${letter}`,
+      alt: ref.alt || `Imagem da alternativa ${letter}`, caption: ref.caption || '',
+      sourceUrl: '', sourceLabel: '', kind: ref.kind || 'illustrative', essential: Boolean(ref.essential)
+    };
+    const prior = images.find(existing => existing.assetId === image.assetId || (image.fileName && existing.fileName && normalizePath(existing.fileName) === normalizePath(image.fileName)));
+    if (prior) {
+      if (prior.position === 'statement' || !prior.position) prior.position = image.position;
+      if (!prior.fileName && image.fileName) prior.fileName = image.fileName;
+      if (!prior.alt && image.alt) prior.alt = image.alt;
+    } else {
+      images.push(image);
+    }
+  };
+  const imageKeys = ['image','images','imagem','imagens','figure','figures','figura','figuras','imageFile','image_file','imagePath','image_path','imageUrl','image_url','arquivoImagem','imagemArquivo','alternativeImage','alternative_image','picture','photo','foto','img','imgUrl','img_url','imgPath','img_path','imgFile','img_file','imageSrc','image_src','figureFile','figure_file','figurePath','figure_path','imagemUrl','imagem_url','src','file','filename','path','arquivo'];
+  const visitBlocks = (blocks, letter, getIndex) => {
+    for (const block of blocks || []) {
+      if (['image','diagram','chart'].includes(String(block.type || '').toLowerCase())) {
+        const descriptor = {
+          assetId: block.assetId ?? block.asset_id ?? block.imageId ?? block.image_id ?? block.imageAssetId ?? block.image_asset_id,
+          file: IMAGE_PATH_KEYS.map(key => str(block[key])).find(Boolean) || str(block.image)
+        };
+        if (descriptor.assetId || descriptor.file) {
+          const ref = imageDescriptor(descriptor);
+          if (ref) {
+            const index = getIndex();
+            const assetId = ref.assetId || `ALT-${safeId}-${letter}-${index + 1}`;
+            block.assetId = assetId;
+            add({ ...ref, assetId }, letter, index);
+          }
+        }
+      }
+      visitBlocks(block.children || [], letter, getIndex);
+      for (const item of block.items || []) visitBlocks(item.children || [], letter, getIndex);
+    }
+  };
+
+  for (const [rawKey, value] of alternativeEntries(raw)) {
+    const letter = String(rawKey).toUpperCase();
+    if (!/^[A-Z]$/.test(letter)) continue;
+    let index = 0;
+    const nextIndex = () => index++;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const key of imageKeys) {
+        if (value[key] == null) continue;
+        for (const descriptor of (Array.isArray(value[key]) ? value[key] : [value[key]])) add(descriptor, letter, nextIndex());
+      }
+      // Also accept an alternative whose own value is an image descriptor, not
+      // only { text, image } or { content: [...] } objects.
+      if (['image','diagram','chart','figure'].includes(String(value.type ?? value.kind ?? '').toLowerCase())) {
+        const direct = imageDescriptor(value);
+        if (direct) add(direct, letter, nextIndex());
+      } else if (value.assetId || value.asset_id || value.imageId || value.image_id || value.imageAssetId || value.image_asset_id) {
+        const direct = imageDescriptor(value);
+        if (direct) add(direct, letter, nextIndex());
+      }
+    }
+    // Inspect the normalized content even when the corresponding alternative
+    // is plain text; some schema 2.0 packages keep alternativeContent separate.
+    visitBlocks(alternativeContent[letter] || [], letter, nextIndex);
+  }
+
+  // Also accept explicit maps/arrays such as alternativeImages: { A: "figuras/a.png" }.
+  const maps = [raw.alternativeImages, raw.alternative_images, raw.imagesByAlternative, raw.images_by_alternative, raw.imagensAlternativas, raw.imagens_alternativas];
+  for (const map of maps) {
+    if (!map || typeof map !== 'object') continue;
+    const entries = Array.isArray(map) ? map.map((item, index) => [String(item?.option ?? item?.alternative ?? item?.letra ?? LETTERS[index] ?? ''), item]) : Object.entries(map);
+    for (const [key, value] of entries) {
+      const match = String(key).trim().match(/^(?:options?|alternatives?|alternativas?|alt)?\s*[:_.-]?\s*([A-Z])$/i);
+      if (!match) continue;
+      const letter = match[1].toUpperCase();
+      for (const descriptor of (Array.isArray(value) ? value : [value])) add(descriptor, letter, images.length);
+    }
+  }
+}
 function normalizeAreaName(value) {
   const key = normalizeSearch(value);
   return AREA_ALIASES[key] || SUBJECT_AREA[normalizeSubjectName(value)] || '';
@@ -129,6 +253,7 @@ function linkedQuestionIdsFromTextBase(item) {
 
 function normalizeQuestion(raw, packageMeta = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Há um item de questão que não é um objeto válido.');
+  const id = str(raw.id ?? raw.questionId) || makeId();
   const rawSubject = str(raw.subject) || str(raw.materia);
   const rawArea = str(raw.area) || str(raw.areaConhecimento) || str(raw.area_conhecimento);
   // Older package generators sometimes put the subject name in the area field
@@ -148,7 +273,11 @@ function normalizeQuestion(raw, packageMeta = {}) {
       : (typeof commandRaw?.content === 'string' ? [{ type: commandRaw.type || 'paragraph', text: commandRaw.content }]
         : (commandRaw?.content ?? commandRaw?.blocks ?? (commandRaw?.text ? [{ type: commandRaw.type || 'paragraph', text: commandRaw.text }] : []))));
   const commandBlocks = normalizeBlocks(commandPayload);
-  const alternativeContent = raw.alternativeContent && typeof raw.alternativeContent === 'object' ? Object.fromEntries(Object.entries(raw.alternativeContent).map(([key, blocks]) => [String(key).toUpperCase(), normalizeBlocks(blocks)])) : normalizeAlternativeBlocks(raw);
+  const nestedAlternativeContent = normalizeAlternativeBlocks(raw);
+  const explicitAlternativeContent = raw.alternativeContent && typeof raw.alternativeContent === 'object'
+    ? Object.fromEntries(Object.entries(raw.alternativeContent).map(([key, blocks]) => [String(key).toUpperCase(), normalizeBlocks(blocks)]))
+    : {};
+  const alternativeContent = { ...nestedAlternativeContent, ...explicitAlternativeContent };
   const statements = Array.isArray(raw.statements ?? raw.assertions ?? raw.afirmacoes)
     ? (raw.statements ?? raw.assertions ?? raw.afirmacoes).map((item, index) => ({ id: str(item.id) || `S${index + 1}`, text: str(typeof item === 'string' ? item : item.text ?? item.statement), answer: str(item.answer ?? item.gabarito).toUpperCase() })) : [];
   let answer = raw.answer ?? raw.correctAnswer ?? raw.gabarito ?? raw.correct ?? '';
@@ -159,11 +288,16 @@ function normalizeQuestion(raw, packageMeta = {}) {
   } else if (answer && typeof answer === 'object' && !Array.isArray(answer)) {
     answer = str(answer.value ?? answer.key ?? answer.answer ?? answer.gabarito).toUpperCase();
   } else answer = str(answer).toUpperCase();
-  const imageRefs = raw.images ?? raw.imagens ?? raw.assets ?? [];
-  const images = (Array.isArray(imageRefs) ? imageRefs : []).map((item, index) => ({
-    assetId: str(item.id ?? item.assetId ?? item.asset_id) || `ASSET-${str(raw.id) || 'NOID'}-${index + 1}`,
-    fileName: str(item.file ?? item.fileName ?? item.filename ?? item.path ?? item.arquivo),
-    position: str(item.position ?? item.posicao) || 'statement',
+  const imageRefsRaw = raw.images ?? raw.imagens ?? raw.assets ?? [];
+  const imageRefs = Array.isArray(imageRefsRaw) ? imageRefsRaw : (imageRefsRaw && typeof imageRefsRaw === 'object'
+    ? Object.entries(imageRefsRaw).map(([key, value]) => typeof value === 'string'
+      ? { id: key, file: value, ...( /^[A-Z]$/i.test(key) ? { position: `option:${key}` } : {}) }
+      : { ...(value || {}), id: value?.id ?? value?.assetId ?? key, ...(value?.position || value?.posicao ? {} : (/^[A-Z]$/i.test(key) ? { position: `option:${key}` } : {})) })
+    : []);
+  const images = imageRefs.filter(item => item && typeof item === 'object').map((item, index) => ({
+    assetId: str(item.id ?? item.assetId ?? item.asset_id ?? item.imageId ?? item.image_id) || `ASSET-${id}-${index + 1}`,
+    fileName: str(item.file ?? item.fileName ?? item.filename ?? item.file_name ?? item.path ?? item.arquivo ?? item.src),
+    position: normalizeImagePositionFromRef(item),
     alt: str(item.alt ?? item.description ?? item.descricao),
     caption: str(item.caption ?? item.legenda),
     sourceUrl: str(item.sourceUrl ?? item.sourceURL ?? item.url ?? item.href),
@@ -171,12 +305,12 @@ function normalizeQuestion(raw, packageMeta = {}) {
     kind: str(item.kind ?? item.tipo) || 'illustrative',
     essential: item.essential === true || item.essential === 'true' || item.essencial === true || str(item.kind ?? item.tipo).toLowerCase() === 'essential'
   }));
+  collectAlternativeImageReferences(raw, id, images, alternativeContent);
   const topic = str(raw.primaryTopic ?? raw.topic ?? raw.assuntoPrincipal ?? raw.assunto);
   const difficulty = str(raw.difficulty ?? raw.dificuldade);
   const tri = raw.triParameters ?? raw.tri ?? null;
   const classificationRaw = raw.classificationConfidence ?? raw.classification_confidence;
   const classificationConfidence = classificationRaw === undefined || classificationRaw === null || classificationRaw === '' ? null : Number(classificationRaw);
-  const id = str(raw.id ?? raw.questionId) || makeId();
   return {
     id, area, subject, primaryTopic: topic, sourceQuestionNumber: raw.sourceQuestionNumber ?? raw.originalNumber ?? raw.numeroOriginal ?? null,
     secondaryTopics: toArray(raw.secondaryTopics ?? raw.assuntosSecundarios).map(str).filter(Boolean),
@@ -307,6 +441,13 @@ function validateQuestion(question, index, textBaseIds, assetMap, invalidAssetId
     if (invalidAssetIds.has(image.assetId)) issues.push(`O arquivo vinculado à imagem ${image.assetId} não é uma imagem compatível ou está corrompido.`);
     else if (!image.fileName && !assetMap.has(image.assetId)) issues.push(`A imagem ${image.assetId} não possui arquivo identificado.`);
     else if (!assetMap.has(image.assetId)) issues.push(`Arquivo de imagem ausente: ${image.fileName || image.assetId}.`);
+    const optionTarget = String(image.position || '').trim().match(/^option:([A-Z])$/i);
+    if (optionTarget) {
+      const letter = optionTarget[1].toUpperCase();
+      if (question.type !== 'multiple_choice' || !Object.prototype.hasOwnProperty.call(question.alternatives || {}, letter)) {
+        issues.push(`A imagem ${image.assetId} está associada à alternativa ${letter}, mas essa alternativa não existe nesta questão.`);
+      }
+    }
     const alternativeTarget = String(image.position || '').trim().match(/^(?:alternative[_-]explanation|alternative[_-]comment):(.+)$/i);
     if (alternativeTarget) {
       const letter = alternativeTarget[1].trim().toUpperCase();
@@ -323,13 +464,17 @@ function validateQuestion(question, index, textBaseIds, assetMap, invalidAssetId
 
 function findAssetFile(files, ref) {
   if (!files?.size) return null;
-  const requested = String(ref.fileName || '').replace(/\\/g, '/').replace(/^\.\//, '');
-  if (requested && files.has(requested)) return { path: requested, blob: files.get(requested) };
+  const normalize = value => String(value || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/{2,}/g, '/').trim();
+  const requested = normalize(ref.fileName);
+  const entries = [...files.entries()];
+  const byPath = new Map(entries.map(([path, blob]) => [normalize(path).toLocaleLowerCase('en-US'), { path, blob }]));
+  if (requested && byPath.has(requested.toLocaleLowerCase('en-US'))) return byPath.get(requested.toLocaleLowerCase('en-US'));
   const basename = requested.split('/').pop();
-  const byBasename = basename ? [...files.entries()].filter(([path]) => path.split('/').pop() === basename) : [];
+  const byBasename = basename ? entries.filter(([path]) => normalize(path).split('/').pop().toLocaleLowerCase('en-US') === basename.toLocaleLowerCase('en-US')) : [];
   if (byBasename.length > 1) throw new Error(`Há mais de um arquivo chamado "${basename}" no ZIP. Use caminhos completos e únicos nas referências das imagens.`);
   if (byBasename.length === 1) return { path: byBasename[0][0], blob: byBasename[0][1] };
-  const byAssetId = [...files.entries()].filter(([path]) => path.split('/').pop().startsWith(`${ref.assetId}.`));
+  const idPrefix = `${ref.assetId}.`.toLocaleLowerCase('en-US');
+  const byAssetId = entries.filter(([path]) => normalize(path).split('/').pop().toLocaleLowerCase('en-US').startsWith(idPrefix));
   if (byAssetId.length > 1) throw new Error(`Há mais de um arquivo associado ao identificador de imagem ${ref.assetId}. Informe o caminho completo no JSON.`);
   if (byAssetId.length === 1) return { path: byAssetId[0][0], blob: byAssetId[0][1] };
   return null;

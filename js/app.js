@@ -1,6 +1,6 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.8.7';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.8.7';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.8.7';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.8.9';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.8.9';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.8.9';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -950,7 +950,14 @@ async function hydrateAssetImages(root = document) {
   }
   await Promise.all(images.map(element => loadAssetImage(element)));
 }
+function optionImageLetter(position) {
+  const raw = String(position || '').trim();
+  const match = raw.match(/^(?:option|alternative|alternativa|alt)(?:\s*[:_-]\s*|\s+)([A-Z])(?:\b|$)/i);
+  return match ? match[1].toUpperCase() : '';
+}
 function normalizeImagePosition(position, fallback = 'statement') {
+  const optionLetter = optionImageLetter(position);
+  if (optionLetter) return `option:${optionLetter}`;
   return String(position || fallback).trim().toLowerCase().replace(/\s*:\s*/g, ':');
 }
 function renderQuestionImages(question, positions = null) {
@@ -983,10 +990,25 @@ function hasExplanationContent(question) {
   return Boolean(question.explanation || renderExplanationImages(question) || Object.keys(question.alternativeExplanations || {}).length ||
     (question.images || []).some(image => /^(alternative[_-]explanation|alternative[_-]comment):/i.test(String(image.position || '').trim())));
 }
-function renderOptionImages(question, key) {
-  const normalized = [`option:${key}`, `alternative:${key}`, `alternativa:${key}`].map(value => value.toLowerCase());
-  const items = question.images?.filter(image => normalized.includes(normalizeImagePosition(image.position))) || [];
-  return items.length ? `<div class="question-assets">${items.map(image => renderSingleImage(question, image)).join('')}</div>` : '';
+function collectBlockImageAssetIds(blocks = []) {
+  const ids = new Set();
+  const visit = items => {
+    for (const block of items || []) {
+      if (['image','diagram','chart'].includes(String(block.type || '').toLowerCase())) {
+        const id = String(block.assetId ?? block.imageId ?? '');
+        if (id) ids.add(id);
+      }
+      visit(block.children || []);
+      for (const item of block.items || []) visit(item.children || []);
+    }
+  };
+  visit(blocks);
+  return ids;
+}
+function renderOptionImages(question, key, excludedAssetIds = new Set()) {
+  const letter = String(key || '').trim().toUpperCase();
+  const items = question.images?.filter(image => optionImageLetter(image.position) === letter && !excludedAssetIds.has(image.assetId)) || [];
+  return items.length ? `<div class="question-assets option-question-assets">${items.map(image => renderSingleImage(question, image)).join('')}</div>` : '';
 }
 function renderQuestionTables(question, positions = ['after_statement']) {
   const selected = (question.tables || []).filter(table => positions.includes(String(table.position || 'after_statement').toLowerCase()));
@@ -1074,7 +1096,7 @@ function renderQuestionComposition(question) {
       .map(block => String(block.assetId ?? block.imageId ?? '')));
     const looseImages = (question.images || []).filter(image => {
       const position = String(image.position || '');
-      const belongsToOtherRegion = /^(?:after[_-]alternatives|alternative[_-]explanation|alternative[_-]comment|option|alternative|alternativa)(?::|$)/i.test(position);
+      const belongsToOtherRegion = Boolean(optionImageLetter(position)) || /^(?:after[_-]alternatives|alternative[_-]explanation|alternative[_-]comment|option|alternative|alternativa)(?::|$)/i.test(position);
       return !usedAssets.has(String(image.assetId)) && !belongsToOtherRegion;
     });
     const legacyMedia = looseImages.map(image => renderSingleImage(question, image)).join('');
@@ -1089,20 +1111,36 @@ function renderQuestionComposition(question) {
   return `${before}${stem}${after}${renderQuestionReferences(question)}`;
 }
 function renderOptionContent(question, key, value) {
-  const blocks = question.alternativeContent?.[String(key).toUpperCase()];
-  return blocks?.length ? renderContentBlocks(question, blocks) : `${richText(value)}${renderOptionImages(question,key)}`;
+  const letter = String(key || '').trim().toUpperCase();
+  const blocks = question.alternativeContent?.[letter] || [];
+  const blockImageIds = collectBlockImageAssetIds(blocks);
+  const attachedImages = (question.images || []).some(image => optionImageLetter(image.position) === letter);
+  const hasVisual = blockImageIds.size > 0 || attachedImages;
+  const rawText = String(value ?? '');
+  const displayText = hasVisual
+    ? rawText.replace(/^\s*(?:imagem|figura)\s+da\s+alternativa\s+[A-Z]\s*(?:\([^)]*\))?\.?\s*$/i, '')
+    : rawText;
+  const content = blocks.length ? renderContentBlocks(question, blocks) : richText(displayText);
+  const linkedImages = renderOptionImages(question, letter, blockImageIds);
+  return `${content}${linkedImages}`;
 }
 function getAlternativeAnswerLabel(question, key) {
-  const plain = question.alternatives?.[key];
-  if (plain) return plain;
-  const blocks = question.alternativeContent?.[String(key).toUpperCase()] || [];
+  const letter = String(key || '').trim().toUpperCase();
+  const hasVisual = (question.images || []).some(image => optionImageLetter(image.position) === letter) ||
+    collectBlockImageAssetIds(question.alternativeContent?.[letter] || []).size > 0;
+  const plain = String(question.alternatives?.[key] ?? '').trim();
+  const readablePlain = hasVisual
+    ? plain.replace(/^\s*(?:imagem|figura)\s+da\s+alternativa\s+[A-Z]\s*(?:\([^)]*\))?\.?\s*$/i, '').trim()
+    : plain;
+  if (readablePlain) return readablePlain;
+  const blocks = question.alternativeContent?.[letter] || [];
   const fragments = blocks.map(block => {
     const type = String(block.type || '').toLowerCase();
     if (type === 'poem') return (block.stanzas || []).flat().join(' / ');
     if (type === 'list') return (block.items || []).map(item => item.text || '').filter(Boolean).join('; ');
     return block.text ?? block.content ?? block.latex ?? block.expression ?? block.formula ?? block.label ?? '';
   }).map(value => String(value).trim()).filter(Boolean);
-  return fragments.join(' · ') || (blocks.length ? 'Conteúdo visual ou estruturado' : '');
+  return fragments.join(' · ') || (blocks.length || hasVisual ? 'Conteúdo visual ou estruturado' : '');
 }
 function renderTextBaseContent(textBase, relatedQuestions = []) {
   if (textBase?.blocks?.length) return renderContentBlocks({ images: [] }, textBase.blocks);
@@ -2151,7 +2189,7 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.8.7</span></div><label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label><section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small>Você pode combinar várias opções em cada grupo.</small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div><p class="task-filter-explanation">Dentro de cada grupo, as opções marcadas são somadas. Entre grupos, os filtros são combinados.</p></section><div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade aleatória</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div><label class="field-label hidden" id="packageTaskQuantityWrap"><span>Quantidade de questões aleatórias</span><input id="packageTaskQuantity" type="number" min="1" max="${ids.length}" value="${Math.min(20,ids.length)}"/></label><div class="task-manual-controls hidden" id="packageTaskManualControls"><div class="task-manual-heading"><div><b>Seleção manual</b><small id="packageTaskSelectionCount">0 selecionadas</small></div><div class="inline-actions"><button class="text-button" type="button" data-action="task-select-visible">Selecionar página</button><button class="text-button" type="button" data-action="task-clear-selection">Limpar seleção</button></div></div><div id="packageTaskQuestionList" class="task-question-list"></div><div class="task-list-pagination" id="packageTaskPagination"></div></div><label class="check-row task-builder-shuffle"><input id="packageTaskShuffle" type="checkbox"/><span><b>Embaralhar a ordem das questões</b></span></label><div class="task-selection-summary" id="packageTaskSummary">Todas as questões do pacote serão incluídas.</div><div class="task-correction-settings"><b>Correção personalizada</b><label class="field-label">Momento da correção<select id="packageCorrectionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label><label class="field-label hidden" id="packageCorrectionIntervalRow">Questões por bloco<input id="packageCorrectionInterval" type="number" min="2" max="100" value="5"/></label></div></div>`;
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.8.9</span></div><label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label><section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small>Você pode combinar várias opções em cada grupo.</small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div><p class="task-filter-explanation">Dentro de cada grupo, as opções marcadas são somadas. Entre grupos, os filtros são combinados.</p></section><div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade aleatória</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div><label class="field-label hidden" id="packageTaskQuantityWrap"><span>Quantidade de questões aleatórias</span><input id="packageTaskQuantity" type="number" min="1" max="${ids.length}" value="${Math.min(20,ids.length)}"/></label><div class="task-manual-controls hidden" id="packageTaskManualControls"><div class="task-manual-heading"><div><b>Seleção manual</b><small id="packageTaskSelectionCount">0 selecionadas</small></div><div class="inline-actions"><button class="text-button" type="button" data-action="task-select-visible">Selecionar página</button><button class="text-button" type="button" data-action="task-clear-selection">Limpar seleção</button></div></div><div id="packageTaskQuestionList" class="task-question-list"></div><div class="task-list-pagination" id="packageTaskPagination"></div></div><label class="check-row task-builder-shuffle"><input id="packageTaskShuffle" type="checkbox"/><span><b>Embaralhar a ordem das questões</b></span></label><div class="task-selection-summary" id="packageTaskSummary">Todas as questões do pacote serão incluídas.</div><div class="task-correction-settings"><b>Correção personalizada</b><label class="field-label">Momento da correção<select id="packageCorrectionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label><label class="field-label hidden" id="packageCorrectionIntervalRow">Questões por bloco<input id="packageCorrectionInterval" type="number" min="2" max="100" value="5"/></label></div></div>`;
   openModal('Criar tarefa a partir do pacote',body,`<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button secondary" data-action="resolve-import-task">Resolver agora ↗</button><button class="button primary" data-action="save-import-task">Adicionar às tarefas</button>`,'GERADOR DE TAREFAS');
   $('#modal').classList.add('task-builder-modal');
   renderImportTaskBuilder();
@@ -2290,8 +2328,76 @@ async function openQuestionDetail(id) {
   const generalExplanationHtml = question.explanation || renderExplanationImages(question)
     ? `<div class="answer-feedback correct"><b>Resolução completa</b>${question.explanation ? `<p>${richText(question.explanation)}</p>` : ''}${renderExplanationImages(question)}</div>`
     : `<div class="answer-feedback correct"><b>Gabarito: ${escapeHTML(answerLabel)}</b></div>`;
-  openModal(question.id, `<div class="question-meta"><span class="tag peach">${escapeHTML(questionArea(question))}</span><span class="tag">${escapeHTML(questionSubject(question))}</span><span class="tag">${escapeHTML(question.primaryTopic)}</span><span class="tag">${escapeHTML(question.difficulty || 'Sem nível')}</span>${(question.relatedSubjects||[]).map(subject=>`<span class="tag">Interdisciplinar: ${escapeHTML(subject)}</span>`).join('')}${question.classificationConfidence != null ? `<span class="tag">Classificação ${Math.round(question.classificationConfidence*100)}% confiança</span>` : ''}</div>${textBase ? `<div class="base-text"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><br>${renderTextBaseContent(textBase, textBaseQuestions)}</div>` : ''}${renderQuestionComposition(question)}<div class="answer-options">${alternatives}</div>${renderQuestionImages(question,['after_alternatives'])}${renderQuestionTables(question,['after_alternatives'])}${renderQuestionEquations(question,['after_alternatives'])}${generalExplanationHtml}${alternativeCommentsHtml ? `<h3>Comentários das alternativas</h3>${alternativeCommentsHtml}` : ''}${versionHistoryHtml}<div class="fine-print">Origem: ${escapeHTML(question.source?.name || question.source?.exam || 'Não informada')} · Identificador: ${escapeHTML(question.id)}</div>`, `<button class="button secondary" data-action="question-review" data-id="${safeAttr(id)}">Adicionar revisão</button><button class="button secondary" data-action="edit-question" data-id="${safeAttr(id)}">Editar classificação</button><button class="button primary" data-action="favorite" data-id="${safeAttr(id)}">${question.favorite ? '★ Favorita' : '☆ Favoritar'}</button>`, 'BANCO DE QUESTÕES');
+  openModal(question.id, `<div class="question-meta"><span class="tag peach">${escapeHTML(questionArea(question))}</span><span class="tag">${escapeHTML(questionSubject(question))}</span><span class="tag">${escapeHTML(question.primaryTopic)}</span><span class="tag">${escapeHTML(question.difficulty || 'Sem nível')}</span>${(question.relatedSubjects||[]).map(subject=>`<span class="tag">Interdisciplinar: ${escapeHTML(subject)}</span>`).join('')}${question.classificationConfidence != null ? `<span class="tag">Classificação ${Math.round(question.classificationConfidence*100)}% confiança</span>` : ''}</div>${textBase ? `<div class="base-text"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><br>${renderTextBaseContent(textBase, textBaseQuestions)}</div>` : ''}${renderQuestionComposition(question)}<div class="answer-options">${alternatives}</div>${renderQuestionImages(question,['after_alternatives'])}${renderQuestionTables(question,['after_alternatives'])}${renderQuestionEquations(question,['after_alternatives'])}${generalExplanationHtml}${alternativeCommentsHtml ? `<h3>Comentários das alternativas</h3>${alternativeCommentsHtml}` : ''}${versionHistoryHtml}<div class="fine-print">Origem: ${escapeHTML(question.source?.name || question.source?.exam || 'Não informada')} · Identificador: ${escapeHTML(question.id)}</div>`, `<button class="button secondary" data-action="question-review" data-id="${safeAttr(id)}">Adicionar revisão</button>${question.type === 'multiple_choice' ? `<button class="button secondary" data-action="edit-question-images" data-id="${safeAttr(id)}">Organizar imagens</button>` : ''}<button class="button secondary" data-action="edit-question" data-id="${safeAttr(id)}">Editar classificação</button><button class="button primary" data-action="favorite" data-id="${safeAttr(id)}">${question.favorite ? '★ Favorita' : '☆ Favoritar'}</button>`, 'BANCO DE QUESTÕES');
   await hydrateAssetImages($('#modalBody'));
+}
+
+function editSavedQuestionImages(id) {
+  const question = questionById(id);
+  if (!question || question.type !== 'multiple_choice') return toast('Esta questão não possui alternativas de múltipla escolha.');
+  const keys = Object.keys(question.alternatives || {});
+  state.questionImageDraft = { questionId: id, additions: [] };
+  const choices = [
+    { value: 'statement', label: 'Enunciado' },
+    { value: 'before_statement', label: 'Antes do enunciado' },
+    { value: 'after_text_base', label: 'Após o texto-base' },
+    { value: 'after_alternatives', label: 'Após as alternativas' },
+    { value: 'explanation', label: 'Resolução geral' },
+    ...keys.flatMap(key => [
+      { value: `option:${key}`, label: `Alternativa ${key}` },
+      { value: `alternative_explanation:${key}`, label: `Comentário da alternativa ${key}` }
+    ])
+  ];
+  const rows = (question.images || []).map(image => {
+    const current = normalizeImagePosition(image.position || 'statement');
+    const options = [...choices];
+    if (!options.some(item => item.value === current)) options.push({ value: current, label: `Manter posição atual (${image.position})` });
+    return `<label class="import-image-row saved-image-row"><span><b>${escapeHTML(image.fileName || image.assetId)}</b><small>${escapeHTML(image.alt || image.assetId)}</small></span><span class="import-image-position"><span>Exibir em</span><select data-saved-image-position="${safeAttr(image.assetId)}">${options.map(item => `<option value="${safeAttr(item.value)}" ${item.value===current?'selected':''}>${escapeHTML(item.label)}</option>`).join('')}</select></span></label>`;
+  }).join('');
+  const uploads = keys.map(key => `<label class="option-image-upload"><span><b>Alternativa ${escapeHTML(key)}</b><small>Escolha uma ou mais imagens para esta alternativa</small></span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" multiple data-add-saved-option-images="${safeAttr(key)}" data-question-id="${safeAttr(id)}"></label>`).join('');
+  openModal('Organizar imagens das alternativas', `<form id="savedQuestionImagesForm" class="modal-form"><p class="fine-print">As imagens escolhidas aparecem dentro da alternativa correspondente. Você também pode mover imagens que já pertencem a esta questão.</p><section class="import-image-editor"><div><b>Imagens já vinculadas</b><small>Altere o local de exibição sem precisar reimportar a questão.</small></div>${rows || '<p class="fine-print">Esta questão ainda não possui imagens anexadas.</p>'}</section><section class="import-image-editor"><div><b>Anexar novas imagens</b><small>PNG, JPEG, WebP, GIF ou SVG. Limite de 20 MB por arquivo.</small></div><div class="option-image-upload-grid">${uploads}</div><div id="pendingSavedOptionImages" class="pending-option-image-list"></div></section></form>`, `<button class="button secondary" data-action="cancel-question-images" data-id="${safeAttr(id)}">Cancelar</button><button class="button primary" data-action="save-question-images" data-id="${safeAttr(id)}">Salvar imagens</button>`, 'EDIÇÃO DA QUESTÃO');
+}
+function renderPendingSavedOptionImages() {
+  const root = $('#pendingSavedOptionImages');
+  if (!root) return;
+  const additions = state.questionImageDraft?.additions || [];
+  root.innerHTML = additions.length ? `<b>Novas imagens prontas para salvar</b>${additions.map(item => `<div class="pending-option-image"><span>${escapeHTML(item.fileName)}</span><small>Alternativa ${escapeHTML(item.optionKey)}</small></div>`).join('')}` : '';
+}
+async function saveSavedQuestionImages(id) {
+  const question = questionById(id);
+  const draft = state.questionImageDraft;
+  const form = $('#savedQuestionImagesForm');
+  if (!question || !draft || draft.questionId !== id || !form) return;
+  const positions = new Map($$('[data-saved-image-position]', form).map(el => [el.dataset.savedImagePosition, el.value]));
+  const additions = draft.additions || [];
+  const updated = {
+    ...question,
+    images: [
+      ...(question.images || []).map(image => positions.has(image.assetId) ? { ...image, position: positions.get(image.assetId) } : image),
+      ...additions.map(item => ({ assetId: item.assetId, fileName: item.fileName, position: `option:${item.optionKey}`, alt: `Imagem da alternativa ${item.optionKey}`, caption: '', kind: 'illustrative', essential: false }))
+    ],
+    updatedAt: nowISO()
+  };
+  const saveButton = $('#modalFooter button.primary');
+  if (saveButton) { saveButton.disabled = true; saveButton.textContent = 'Salvando…'; }
+  try {
+    await writeBatch(state.db, {
+      questions: [updated],
+      assets: additions.map(item => item.asset),
+      assetBlobs: additions.map(item => item.assetBlob)
+    });
+  } catch (error) {
+    if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Salvar imagens'; }
+    throw error;
+  }
+  const qIndex = state.data.questions.findIndex(item => item.id === id);
+  if (qIndex >= 0) state.data.questions[qIndex] = updated;
+  else state.data.questions.push(updated);
+  for (const item of additions) state.data.assets.push(item.asset);
+  state.questionImageDraft = null;
+  closeModal();
+  toast('Imagens das alternativas atualizadas.');
+  await openQuestionDetail(id);
 }
 
 async function restoreQuestionVersion(id, versionIndex) {
@@ -2361,7 +2467,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.8.7', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.8.9', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -2414,6 +2520,11 @@ function validateDraftQuestion(q, draft) {
   for (const image of q.images || []) {
     if (draft.invalidAssetIds?.includes(image.assetId)) issues.push(`Imagem inválida ou corrompida: ${image.fileName || image.assetId}`);
     else if (!draft.assets.some(item => item.id === image.assetId) && !state.data.assets.some(item => item.id === image.assetId)) issues.push(`Imagem ausente: ${image.fileName || image.assetId}`);
+    const optionTarget = String(image.position || '').trim().match(/^(?:option|alternative|alternativa|alt)(?:\s*[:_-]\s*|\s+)([A-Z])(?:\b|$)/i);
+    if (optionTarget) {
+      const letter = optionTarget[1].toUpperCase();
+      if (q.type !== 'multiple_choice' || !Object.prototype.hasOwnProperty.call(q.alternatives || {}, letter)) issues.push(`Imagem associada a uma alternativa inexistente: ${letter}`);
+    }
     const alternativeTarget = String(image.position || '').trim().match(/^(?:alternative[_-]explanation|alternative[_-]comment):(.+)$/i);
     if (alternativeTarget) {
       const letter = alternativeTarget[1].trim().toUpperCase();
@@ -2445,34 +2556,60 @@ function renderImportPreview() {
   }).join('');
   const lessInfoDuplicates = draft.duplicates.filter(item => item.incomingHasLessInfo).length;
   const batchReplacementAction = duplicateCount ? `<div class="preview-q duplicate-bulk-control"><b>Alteração em lote</b><p>Escolha uma ação para aplicar a todas as duplicatas. Depois, você ainda pode ajustar cada questão individualmente.</p><div class="field-grid"><label class="field-label">Aplicar a todas<select id="duplicateBulkChoice"><option value="">Selecione uma ação…</option><option value="enrich">Enriquecer e preservar os dados atuais</option><option value="replace">Substituir pela versão importada</option><option value="keep">Manter as versões atuais</option></select></label><button class="button small secondary" type="button" data-action="apply-duplicate-bulk">Aplicar a todas</button></div>${lessInfoDuplicates ? `<div class="note-actions"><button class="text-button" data-action="replace-less-complete-duplicates">Substituir em lote somente as ${lessInfoDuplicates} versões importadas com menos informações</button></div>` : ''}</div>` : '';
-  const html = `<div class="import-summary"><div><strong>${draft.questions.length}</strong><span>questões lidas</span></div><div><strong>${cleanCount}</strong><span>sem pendências</span></div><div><strong>${draft.assets.length}</strong><span>imagens localizadas</span></div></div><p class="fine-print">Pacote: ${escapeHTML(draft.packageName)} · schema ${escapeHTML(draft.schemaVersion)} · ${draft.filesFound} arquivos no ZIP. ${duplicateCount} duplicatas identificadas.</p>${blockSummary ? `<p class="fine-print">Estruturas detectadas: ${escapeHTML(blockSummary)}.</p>` : ''}${issues.length ? `<h3>Questões incompletas (${issues.length})</h3><div class="issue-list">${issues.map(({q,issues: qIssues}) => `<div class="preview-q"><b>${escapeHTML(q.id)} · ${escapeHTML(q.subject || 'Matéria pendente')}</b><p>${escapeHTML(qIssues.join(' · '))}</p><div class="note-actions"><button class="text-button" data-action="edit-import-question" data-id="${safeAttr(q.id)}">Completar</button><button class="text-button" data-action="remove-import-question" data-id="${safeAttr(q.id)}">Excluir do pacote</button></div></div>`).join('')}</div>` : '<div class="issue-item">Todas as questões passaram na verificação básica.</div>'}${duplicateCount ? `<h3>Questões já existentes (${duplicateCount})</h3>${batchReplacementAction}<div class="issue-list">${duplicateRows}</div>` : ''}<div class="field-label" style="margin-top:13px">${draft.sourceExam ? `Prova de origem identificada: ${escapeHTML(draft.sourceExam.title || draft.sourceExam.name || 'Simulado / prova')}` : 'Sem prova de origem declarada.'}</div>`;
+  const imageManagerQuestions = draft.questions.filter(q => q.type === 'multiple_choice');
+  const imageManager = imageManagerQuestions.length ? `<details class="import-image-manager"><summary>Organizar imagens das alternativas <span>${imageManagerQuestions.length} questões</span></summary><p class="fine-print">Abra uma questão para anexar imagens diretamente ou associar as imagens do pacote às alternativas A, B, C…</p><div class="issue-list">${imageManagerQuestions.map(q => `<div class="preview-q import-image-manager-row"><div><b>${escapeHTML(q.id)} · ${escapeHTML(q.subject || 'Matéria não informada')}</b><small>${(q.images || []).length} imagem(ns) vinculada(s)</small></div><button class="button small secondary" type="button" data-action="edit-import-question" data-id="${safeAttr(q.id)}">Organizar imagens</button></div>`).join('')}</div></details>` : '';
+  const html = `<div class="import-summary"><div><strong>${draft.questions.length}</strong><span>questões lidas</span></div><div><strong>${cleanCount}</strong><span>sem pendências</span></div><div><strong>${draft.assets.length}</strong><span>imagens localizadas</span></div></div><p class="fine-print">Pacote: ${escapeHTML(draft.packageName)} · schema ${escapeHTML(draft.schemaVersion)} · ${draft.filesFound} arquivos no ZIP. ${duplicateCount} duplicatas identificadas.</p>${blockSummary ? `<p class="fine-print">Estruturas detectadas: ${escapeHTML(blockSummary)}.</p>` : ''}${issues.length ? `<h3>Questões incompletas (${issues.length})</h3><div class="issue-list">${issues.map(({q,issues: qIssues}) => `<div class="preview-q"><b>${escapeHTML(q.id)} · ${escapeHTML(q.subject || 'Matéria pendente')}</b><p>${escapeHTML(qIssues.join(' · '))}</p><div class="note-actions"><button class="text-button" data-action="edit-import-question" data-id="${safeAttr(q.id)}">Completar / imagens</button><button class="text-button" data-action="remove-import-question" data-id="${safeAttr(q.id)}">Excluir do pacote</button></div></div>`).join('')}</div>` : '<div class="issue-item">Todas as questões passaram na verificação básica.</div>'}${imageManager}${duplicateCount ? `<h3>Questões já existentes (${duplicateCount})</h3>${batchReplacementAction}<div class="issue-list">${duplicateRows}</div>` : ''}<div class="field-label" style="margin-top:13px">${draft.sourceExam ? `Prova de origem identificada: ${escapeHTML(draft.sourceExam.title || draft.sourceExam.name || 'Simulado / prova')}` : 'Sem prova de origem declarada.'}</div>`;
   $('#importPreview').innerHTML = html;
   $('#modalFooter').innerHTML = `<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="commit-import" ${issues.length || unresolvedDuplicates ? 'disabled' : ''}>${draft.mode === 'solve' ? 'Importar e resolver' : 'Adicionar ao banco'} (${cleanCount})</button>`;
 }
 function editImportQuestion(id) {
   const draft = state.importDraft; const q = draft?.questions.find(item => item.id === id); if (!q) return;
+  const alternativeKeys = Object.keys(q.alternatives || {});
+  const positionChoices = [
+    { value: 'statement', label: 'Enunciado' },
+    { value: 'before_statement', label: 'Antes do enunciado' },
+    { value: 'after_text_base', label: 'Após o texto-base' },
+    { value: 'after_alternatives', label: 'Após as alternativas' },
+    { value: 'explanation', label: 'Resolução geral' },
+    ...alternativeKeys.flatMap(key => [
+      { value: `option:${key}`, label: `Alternativa ${key}` },
+      { value: `alternative_explanation:${key}`, label: `Comentário da alternativa ${key}` }
+    ])
+  ];
   const imageRows = (q.images || []).map(image => {
     const locked = image.essential || image.kind === 'essential';
-    return `<label class="check-row"><input type="checkbox" data-keep-image="${safeAttr(image.assetId)}" checked ${locked ? 'disabled' : ''}><span><b>${escapeHTML(image.assetId)}</b><small>${escapeHTML(image.fileName || 'Arquivo não identificado')} ${locked ? '· essencial (não pode ser removida)' : '· opcional'}</small></span></label>`;
+    const current = normalizeImagePosition(image.position || 'statement');
+    const choices = [...positionChoices];
+    if (!choices.some(item => item.value === current)) choices.push({ value: current, label: `Manter posição atual (${image.position})` });
+    return `<div class="import-image-row"><label class="check-row"><input type="checkbox" data-keep-image="${safeAttr(image.assetId)}" checked ${locked ? 'disabled' : ''}><span><b>${escapeHTML(image.fileName || image.assetId)}</b><small>${locked ? 'Imagem essencial' : 'Manter no pacote'}</small></span></label><label class="import-image-position"><span>Exibir em</span><select data-image-position="${safeAttr(image.assetId)}">${choices.map(item => `<option value="${safeAttr(item.value)}" ${item.value===current?'selected':''}>${escapeHTML(item.label)}</option>`).join('')}</select></label></div>`;
   }).join('');
+  const uploadRows = q.type === 'multiple_choice' ? alternativeKeys.map(key => `<label class="option-image-upload"><span><b>Alternativa ${escapeHTML(key)}</b><small>Adicionar uma ou mais imagens diretamente nesta alternativa</small></span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" multiple data-add-option-images="${safeAttr(key)}" data-question-id="${safeAttr(q.id)}"></label>`).join('') : '';
   const alternatives = JSON.stringify(q.alternatives || {}, null, 2);
   const statements = (q.statements || []).map(item => item.text).join('\n');
-  openModal(`Completar ${q.id}`, `<form id="editImportForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${questionArea(q)===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${questionSubject(q)===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Texto corrido complementar (opcional)<textarea name="statement">${escapeHTML(q.statement)}</textarea><small>O conteúdo estruturado existente será preservado; este campo não substitui poemas, fórmulas ou outros blocos.</small></label>${q.type === 'multiple_choice' ? `<label>Alternativas em JSON<textarea name="alternatives" spellcheck="false">${escapeHTML(alternatives)}</textarea><small>Use um objeto com chaves A, B, C… e o texto de cada alternativa.</small></label>` : ''}${q.type === 'assertion_set' ? `<label>Afirmações (uma por linha)<textarea name="statements">${escapeHTML(statements)}</textarea></label>` : ''}<label>Gabarito${q.type === 'assertion_set' ? ' (sequência V/F, por exemplo VFV)' : q.type === 'true_false' ? ' (V ou F)' : ' (letra da alternativa)'}<input name="answer" value="${safeAttr(typeof q.answer==='string'?q.answer:JSON.stringify(q.answer))}"></label><label>Resolução geral (opcional)<textarea name="explanation">${escapeHTML(q.explanation || '')}</textarea></label><div><span class="field-title">Imagens vinculadas</span>${imageRows || '<small>Esta questão não referencia imagens.</small>'}</div></form>`, `<button class="button secondary" data-action="back-import-preview">Voltar</button><button class="button primary" data-action="save-import-question" data-id="${safeAttr(id)}">Salvar alterações</button>`, 'REVISÃO DO PACOTE');
+  openModal(`Revisar ${q.id}`, `<form id="editImportForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${questionArea(q)===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${questionSubject(q)===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Texto corrido complementar (opcional)<textarea name="statement">${escapeHTML(q.statement)}</textarea><small>O conteúdo estruturado existente será preservado; este campo não substitui poemas, fórmulas ou outros blocos.</small></label>${q.type === 'multiple_choice' ? `<label>Alternativas em JSON<textarea name="alternatives" spellcheck="false">${escapeHTML(alternatives)}</textarea><small>Use um objeto com chaves A, B, C… e o texto de cada alternativa. Para alternativas visuais, use os controles de imagem abaixo.</small></label>` : ''}${q.type === 'assertion_set' ? `<label>Afirmações (uma por linha)<textarea name="statements">${escapeHTML(statements)}</textarea></label>` : ''}<label>Gabarito${q.type === 'assertion_set' ? ' (sequência V/F, por exemplo VFV)' : q.type === 'true_false' ? ' (V ou F)' : ' (letra da alternativa)'}<input name="answer" value="${safeAttr(typeof q.answer==='string'?q.answer:JSON.stringify(q.answer))}"></label><label>Resolução geral (opcional)<textarea name="explanation">${escapeHTML(q.explanation || '')}</textarea></label><section class="import-image-editor"><div><b>Imagens da questão</b><small>Escolha onde cada imagem deve aparecer. Para figuras de resposta, selecione a alternativa correspondente.</small></div>${imageRows || '<p class="fine-print">Nenhuma imagem vinculada a esta questão.</p>'}</section>${q.type === 'multiple_choice' ? `<section class="import-image-editor"><div><b>Anexar novas imagens às alternativas</b><small>As imagens escolhidas serão incluídas no pacote e armazenadas junto com a questão.</small></div><div class="option-image-upload-grid">${uploadRows}</div></section>` : ''}</form>`, `<button class="button secondary" data-action="back-import-preview">Voltar</button><button class="button primary" data-action="save-import-question" data-id="${safeAttr(id)}">Salvar alterações</button>`, 'REVISÃO DO PACOTE');
 }
-function saveImportQuestion(id) {
-  const draft = state.importDraft; const q = draft?.questions.find(item => item.id === id); const form = $('#editImportForm'); if (!q || !form) return;
+function applyImportQuestionForm(q, form) {
+  const draft = state.importDraft; if (!draft || !q || !form) return false;
   const fd = new FormData(form);
   q.subject = String(fd.get('subject') || ''); q.area = SUBJECT_AREAS[q.subject] || String(fd.get('area') || ''); q.primaryTopic = String(fd.get('primaryTopic') || '').trim(); q.statement = String(fd.get('statement') || '').trim();
   q.answer = String(fd.get('answer') || '').trim().toUpperCase();
   q.explanation = String(fd.get('explanation') || '').trim();
   if (q.type === 'multiple_choice' && fd.has('alternatives')) {
-    try { const parsed = JSON.parse(String(fd.get('alternatives') || '{}')); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); q.alternatives = Object.fromEntries(Object.entries(parsed).map(([key,value])=>[String(key).toUpperCase(),String(value)])); }
-    catch { return toast('As alternativas precisam ser um objeto JSON válido.'); }
+    try { const parsed = JSON.parse(String(fd.get('alternatives') || '{}')); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); q.alternatives = Object.fromEntries(Object.entries(parsed).map(([key,value])=>[String(key).toUpperCase(), typeof value === 'string' ? value : String(value?.text ?? '')])); }
+    catch { toast('As alternativas precisam ser um objeto JSON válido.'); return false; }
   }
   if (q.type === 'assertion_set' && fd.has('statements')) q.statements = String(fd.get('statements') || '').split('\n').map((text,index)=>({id:q.statements?.[index]?.id || `S${index+1}`,text:text.trim()})).filter(item=>item.text);
   const keep = new Set($$('[data-keep-image]:checked', form).map(el => el.dataset.keepImage));
-  q.images = (q.images || []).filter(image => (image.essential || image.kind === 'essential') || keep.has(image.assetId));
+  q.images = (q.images || []).filter(image => (image.essential || image.kind === 'essential') || keep.has(image.assetId)).map(image => {
+    const selector = $$('[data-image-position]', form).find(el => el.dataset.imagePosition === image.assetId);
+    return selector ? { ...image, position: selector.value } : image;
+  });
   q.importIssues = validateDraftQuestion(q, draft); q.incomplete = q.importIssues.length > 0;
+  return true;
+}
+function saveImportQuestion(id) {
+  const draft = state.importDraft; const q = draft?.questions.find(item => item.id === id); const form = $('#editImportForm'); if (!q || !form) return;
+  if (!applyImportQuestionForm(q, form)) return;
   closeModal();
   openImportModalShellForDraft();
   renderImportPreview();
@@ -2947,7 +3084,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  await setSetting(state.db, 'appVersion', '1.8.7');
+  await setSetting(state.db, 'appVersion', '1.8.9');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -3352,6 +3489,9 @@ document.addEventListener('click', async event => {
     else if (action === 'favorite') { closeModal(); await toggleFavorite(actionButton.dataset.id); }
     else if (action === 'question-review') { closeModal(); await addReview(actionButton.dataset.id); }
     else if (action === 'edit-question') openEditQuestion(actionButton.dataset.id);
+    else if (action === 'edit-question-images') editSavedQuestionImages(actionButton.dataset.id);
+    else if (action === 'cancel-question-images') { state.questionImageDraft = null; closeModal(); openQuestionDetail(actionButton.dataset.id); }
+    else if (action === 'save-question-images') await saveSavedQuestionImages(actionButton.dataset.id);
     else if (action === 'restore-question-version') await restoreQuestionVersion(actionButton.dataset.id, Number(actionButton.dataset.versionIndex));
     else if (action === 'save-question-edit') await saveQuestionEdit(actionButton.dataset.id);
     else if (action === 'finish-activity') await finishActivity(false);
@@ -3423,6 +3563,66 @@ document.addEventListener('click', event => {
 
 document.addEventListener('change', async event => {
   const target = event.target;
+  if (target.matches('[data-add-saved-option-images]')) {
+    const draft = state.questionImageDraft;
+    const questionId = target.dataset.questionId;
+    const key = String(target.dataset.addSavedOptionImages || '').toUpperCase();
+    const question = questionById(questionId);
+    const files = [...(target.files || [])];
+    if (!draft || draft.questionId !== questionId || !question || !Object.prototype.hasOwnProperty.call(question.alternatives || {}, key) || !files.length) { target.value = ''; return; }
+    const mimeByExtension = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml' };
+    const allowedMimes = new Set(Object.values(mimeByExtension));
+    for (const file of files) {
+      const extension = String(file.name.split('.').pop() || '').toLowerCase();
+      const mimeType = file.type || mimeByExtension[extension] || '';
+      if (!allowedMimes.has(mimeType)) { toast(`Formato não aceito: ${file.name}. Use PNG, JPEG, WebP, GIF ou SVG.`); continue; }
+      if (!file.size || file.size > 20 * 1024 * 1024) { toast(`A imagem ${file.name} está vazia ou ultrapassa 20 MB.`); continue; }
+      const assetId = makeId(`alt-${key.toLowerCase()}`);
+      const blob = file.slice(0, file.size, mimeType);
+      const stamp = nowISO();
+      draft.additions.push({
+        assetId, optionKey: key, fileName: file.name,
+        asset: { id: assetId, fileName: file.name, mimeType, size: file.size, updatedAt: stamp },
+        assetBlob: { id: assetId, blob, type: mimeType, updatedAt: stamp }
+      });
+    }
+    target.value = '';
+    renderPendingSavedOptionImages();
+    return;
+  }
+  if (target.matches('[data-add-option-images]')) {
+    const draft = state.importDraft;
+    const questionId = target.dataset.questionId;
+    const key = String(target.dataset.addOptionImages || '').toUpperCase();
+    const q = draft?.questions.find(item => item.id === questionId);
+    const form = $('#editImportForm');
+    const files = [...(target.files || [])];
+    if (!q || q.type !== 'multiple_choice' || !Object.prototype.hasOwnProperty.call(q.alternatives || {}, key) || !files.length) { target.value = ''; return; }
+    if (form && !applyImportQuestionForm(q, form)) { target.value = ''; return; }
+    const mimeByExtension = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml' };
+    const allowedMimes = new Set(Object.values(mimeByExtension));
+    let added = 0;
+    for (const file of files) {
+      const extension = String(file.name.split('.').pop() || '').toLowerCase();
+      const mimeType = file.type || mimeByExtension[extension] || '';
+      if (!allowedMimes.has(mimeType)) { toast(`Formato não aceito: ${file.name}. Use PNG, JPEG, WebP, GIF ou SVG.`); continue; }
+      if (!file.size || file.size > 20 * 1024 * 1024) { toast(`A imagem ${file.name} está vazia ou ultrapassa 20 MB.`); continue; }
+      const assetId = makeId(`alt-${key.toLowerCase()}`);
+      const blob = file.slice(0, file.size, mimeType);
+      const stamp = nowISO();
+      draft.assets.push({ id: assetId, fileName: file.name, mimeType, size: file.size, updatedAt: stamp });
+      draft.assetBlobs.push({ id: assetId, blob, type: mimeType, updatedAt: stamp });
+      q.images = [...(q.images || []), { assetId, fileName: file.name, position: `option:${key}`, alt: `Imagem da alternativa ${key}`, caption: '', kind: 'illustrative', essential: false }];
+      added++;
+    }
+    target.value = '';
+    if (added) {
+      q.importIssues = validateDraftQuestion(q, draft); q.incomplete = q.importIssues.length > 0;
+      editImportQuestion(questionId);
+      toast(`${added} imagem(ns) associada(s) à alternativa ${key}.`);
+    }
+    return;
+  }
   if(target.matches('[data-package-select]')) {
     if(target.checked) state.selectedPackageKeys.add(target.dataset.packageSelect); else state.selectedPackageKeys.delete(target.dataset.packageSelect);
     renderPackageHistory(); return;
@@ -3546,7 +3746,7 @@ async function initialize() {
       await loadActivityAnswers(running.id);
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.8.7',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.8.9',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
