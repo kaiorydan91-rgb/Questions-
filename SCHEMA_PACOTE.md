@@ -209,7 +209,24 @@ As alternativas também podem conter blocos. Use um array em `content` dentro de
 }
 ```
 
-O formato `alternativeContent` é útil para exportação interna do Grafia; os dois modos são aceitos na importação. As chaves precisam corresponder às alternativas existentes. A imagem também deve constar em `images[]` e no ZIP.
+O formato `alternativeContent` é útil para exportação interna do Grafia; os dois modos são aceitos na importação. As chaves precisam corresponder às alternativas existentes. A imagem também deve constar em `images[]` e no ZIP. Para vincular uma figura diretamente à alternativa, use `position: "option:B"` (também são normalizados `alternative:B`, `alternative_B`, `alternative-B`, `alternative B`, `alternativa:B`, `alt B` e `option_B`).
+
+### Referências automáticas de imagens nas alternativas
+
+Além do formato canônico `images[]` com `position: "option:B"`, o importador também identifica referências declaradas diretamente dentro de cada alternativa. Por exemplo:
+
+```json
+{
+  "alternatives": {
+    "A": { "text": "Primeira opção", "image": "imagens/alt-a.png" },
+    "B": { "text": "Segunda opção", "images": ["imagens/alt-b1.png", "imagens/alt-b2.png"] }
+  }
+}
+```
+
+Também são aceitos campos equivalentes como `imagem`, `figure`, `figura`, `imageFile`, `imagePath`, `arquivoImagem`, além de blocos `image`, `diagram` ou `chart` dentro do conteúdo estruturado da alternativa. O importador converte essas referências automaticamente para `images[]`, associa cada arquivo à letra correspondente e inclui as imagens na questão sem exigir edição manual na prévia.
+
+Para imagens declaradas no nível da questão, também são aceitos `option`, `alternative`, `alternativa`, `letter` ou `letra` como substitutos de `position`. Caminhos são resolvidos sem diferenciar maiúsculas e minúsculas; quando houver nomes de arquivo ambíguos, a importação informa o conflito em vez de associar a figura errada.
 
 ## Texto-base compartilhado
 

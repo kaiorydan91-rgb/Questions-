@@ -55,9 +55,35 @@ Esta auditoria descreve o código entregue nesta versão; ela não substitui tes
 - Navegação numérica: grade com células fixas de 42 px e espaçamento de 7 px; tamanhos não dependem da largura da coluna.
 
 
-## Revisão de interface 1.8.7
+## Revisão de interface 1.8.8
 
 A seleção múltipla do gerador de tarefas usa botões acessíveis com `aria-pressed`, sem depender de Ctrl/clique ou de `select multiple`. Os filtros são combinados por grupos: OR dentro de cada grupo e AND entre grupos. A folha, o módulo principal, banco de dados, importador, compactador e worker de importação receberam URLs versionadas; o Service Worker passou a atualizar os ativos executáveis por rede antes de recorrer ao cache offline.
 
 
-A versão interna do aplicativo gravada nas configurações locais também foi atualizada para 1.8.7; o número da versão do banco IndexedDB permaneceu inalterado, evitando migração desnecessária.
+A versão interna do aplicativo gravada nas configurações locais também foi atualizada para 1.8.8; o número da versão do banco IndexedDB permaneceu inalterado, evitando migração desnecessária.
+
+## Revisão 1.8.8 — Imagens por alternativa
+
+Foi revisada a cadeia de associação de imagens em alternativas: normalização de `images[].position`, validação da letra de destino, renderização de blocos multimodais, renderização de imagens posicionais e exclusão das figuras do fluxo geral do enunciado. O editor de revisão do pacote passou a permitir remapear imagens já anexadas e enviar novos arquivos diretamente para uma alternativa. Novas imagens são adicionadas a `draft.assets` e `draft.assetBlobs`, portanto seguem o mesmo fluxo de gravação e exportação de pacotes. O formato do IndexedDB não mudou.
+
+
+
+## Revisão 1.8.9 — importação automática de imagens de alternativas
+
+O fluxo de normalização agora coleta referências de imagem declaradas diretamente em objetos de alternativas, em mapas/arrays auxiliares e em blocos visuais no conteúdo estruturado. Essas referências são convertidas internamente para `question.images[]` com destino `option:<letra>` antes da resolução dos arquivos no ZIP e antes da validação da questão. O importador também aceita chaves alternativas para caminho/identificador e compara caminhos de arquivo sem diferenciar maiúsculas e minúsculas.
+
+### Testes automatizados executados
+
+- Objeto de alternativa com `image` apontando para arquivo do ZIP.
+- Duas ou mais imagens na mesma alternativa por meio de `images[]` dentro do objeto da alternativa.
+- Bloco de imagem em `content`/`alternativeContent`, tanto com caminho de arquivo quanto com `assetId` existente.
+- Mapas e arrays de `alternativeImages`, `alternative_images` e `imagesByAlternative`.
+- Identificadores simples em propriedades de imagem, resolvidos para arquivos ZIP com o padrão `<assetId>.<ext>`.
+- Mesclagem de blocos de alternativa vindos do objeto da opção com os blocos declarados separadamente em `alternativeContent`.
+- Referência de imagem no nível da questão com `alternative`, `option`, `letter` ou `position`.
+- Importação a partir de ZIP completo, resolução de caminho e diferença de capitalização de nomes de arquivo.
+- JSON em subpasta do ZIP com pacote de imagens em arquivo ZIP interno.
+- Renderização dentro da alternativa correta, remoção do texto-placeholder e coexistência de texto e imagem.
+- Sintaxe dos módulos JavaScript e integridade estrutural do pacote ZIP.
+
+Os testes foram executados com pacotes sintéticos representativos do schema. Não equivalem a uma validação manual em todos os navegadores/dispositivos. O banco IndexedDB manteve a mesma versão estrutural; somente a identificação da aplicação/cache foi atualizada para 1.8.9.

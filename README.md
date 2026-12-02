@@ -1,6 +1,24 @@
-# Grafia Questions — versão 1.8.7
+# Grafia Questions — versão 1.8.9
 
-## Atualização 1.8.7 — Revisão dos filtros e classificação da importação
+## Atualização 1.8.9 — Importação automática de imagens nas alternativas
+
+- O importador lê referências de figuras diretamente nos objetos de `alternatives`/`options`/`alternativas`, como `image`, `imagem`, `images`, `imagens`, `figure`, `figura`, `imageFile`, `imagePath`, `imageUrl`, `img`, `src`, `file`, `path`, `arquivoImagem` e campos equivalentes.
+- Também reconhece imagens em blocos `image`, `diagram` e `chart` dentro de `alternativeContent` ou do conteúdo de cada alternativa, inclusive quando o bloco fornece apenas `assetId` e o arquivo correspondente está no ZIP. O conteúdo estruturado embutido nas alternativas é combinado com o mapa `alternativeContent`, sem descartar um formato quando os dois aparecem juntos.
+- Aceita referências por `position`, `option`, `alternative`, `alternativa`, `letter` e `letra`, além de mapas/arrays como `alternativeImages` e `imagesByAlternative`. Um identificador simples de imagem também pode localizar automaticamente um arquivo ZIP chamado `<assetId>.<ext>`.
+- Localiza os arquivos automaticamente dentro do ZIP, sem exigir edição manual na prévia; nomes de arquivo com diferença apenas de maiúsculas/minúsculas também são resolvidos.
+- Mantém suporte ao formato canônico `images[]` + `position: "option:A"`. A organização manual permanece disponível apenas para corrigir casos especiais.
+- Não altera o schema do banco IndexedDB nem apaga questões ou imagens já armazenadas.
+
+## Complemento 1.8.8 — Imagens nas alternativas
+
+- Imagens vinculadas por `images[].position` são exibidas dentro da alternativa correspondente, inclusive quando a alternativa também usa blocos estruturados em `alternativeContent`.
+- O importador normaliza formatos equivalentes como `option:A`, `alternative:A`, `alternative_A`, `alternative-A`, `alternativa:A` e `alt A`.
+- O texto-placeholder “Imagem da alternativa A (ver figura associada acima)” é ocultado quando a imagem já está anexada à alternativa, evitando referências sem figura no local correto.
+- Durante a revisão de um pacote, **Organizar imagens das alternativas** permite mover imagens já presentes no ZIP e anexar arquivos diretamente em cada alternativa.
+- Para questões que já estão no banco, abra a questão e use **Organizar imagens** para anexar novas figuras ou reposicionar as existentes.
+- As imagens usam o armazenamento local já existente (`assets` e `assetBlobs`) e acompanham a exportação normal de pacotes. Não há migração nem remoção de dados.
+
+## Atualização 1.8.8 — Revisão dos filtros e classificação da importação
 
 - Substitui as listas nativas de seleção múltipla do gerador por filtros com caixas de seleção independentes, mais fáceis de usar em computador e celular.
 - Áreas, matérias e assuntos/subassuntos aceitam várias marcações simultâneas; cada grupo funciona como união e os grupos combinados funcionam como filtros conjuntos. Sem marcações em um grupo, todas as opções desse grupo são aceitas.
@@ -8,13 +26,13 @@
 - Mantém a seleção manual de questões, a regra de manter textos-base compartilhados completos e as opções de adicionar tarefa ou resolver imediatamente.
 - Amplia a normalização de matérias e áreas do ENEM: reconhece variações comuns de Português/Língua Portuguesa, História e nomes oficiais das áreas, e sempre associa Português a Linguagens.
 - Corrige também questões que já estavam salvas no banco local na primeira abertura da versão atualizada, propagando a classificação corrigida para filtros, pacotes, tarefas, grifos e indicadores de desempenho.
-- Atualiza a versão registrada no banco local e o nome do cache offline para 1.8.7, evitando que a PWA mantenha os arquivos antigos da 1.8.4/1.8.5. O formato do banco e os dados existentes não são apagados.
+- Atualiza a versão registrada no banco local e o nome do cache offline para 1.8.8, evitando que a PWA mantenha os arquivos antigos da 1.8.4/1.8.5. O formato do banco e os dados existentes não são apagados.
 
 ## Atualização 1.8.5 — Tarefas e duplicatas na importação
 
 - Incluiu filtros múltiplos por área, matéria e assunto no gerador de tarefas a partir de pacotes.
 - Incluiu ação em lote para decidir como tratar duplicatas, preservando a edição individual.
-- Corrigiu parte do reconhecimento de matérias e áreas durante a importação. Esta revisão amplia e consolida essa correção na 1.8.7.
+- Corrigiu parte do reconhecimento de matérias e áreas durante a importação. Esta revisão amplia e consolida essa correção na 1.8.8.
 
 
 ## Atualização 1.8.4 — Posicionamento de figuras após alternativas
@@ -261,3 +279,8 @@ A prévia de importação agora reconhece um texto-base compartilhado válido co
 - A validação verifica se o texto-base referenciado realmente existe e contém texto ou blocos estruturados.
 - Questões sem enunciado próprio exibem uma prévia explícita do texto-base compartilhado no banco de questões.
 - A paleta mantém o vermelho clássico como acento, mas reduz sua saturação, brilho e presença nos fundos, painéis e botões.
+
+
+## v1.8.9 — associação automática de imagens nas alternativas
+
+O importador agora extrai referências de figuras diretamente dos objetos das alternativas (image/imagem/images/imagens, figure/figura, imageFile/imagePath e campos equivalentes), associa blocos visuais estruturados e resolve caminhos do ZIP sem diferenciar maiúsculas e minúsculas. A organização manual continua opcional, apenas para correções pontuais.
