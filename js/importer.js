@@ -55,6 +55,48 @@ export function normalizeSearch(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ').trim();
 }
 
+const SUBJECT_ALIASES = {
+  'lingua portuguesa': 'Português',
+  'linguagem portuguesa': 'Português',
+  'portugues brasileiro': 'Português',
+  'portugues e literatura': 'Português',
+  'lingua inglesa': 'Inglês',
+  'ingles lingua estrangeira': 'Inglês',
+  'lingua espanhola': 'Espanhol',
+  'espanhol lingua estrangeira': 'Espanhol',
+  'educacao fisica': 'Educação Física',
+  'educacao fisica e esportes': 'Educação Física',
+  'english': 'Inglês',
+  'spanish': 'Espanhol',
+  'historia geral': 'História',
+  'historia do brasil': 'História',
+  'matematica e suas tecnologias': 'Matemática'
+};
+const AREA_ALIASES = {
+  'linguagens': 'Linguagens',
+  'linguagens e suas tecnologias': 'Linguagens',
+  'linguagens codigos e suas tecnologias': 'Linguagens',
+  'linguagens e codigos e suas tecnologias': 'Linguagens',
+  'linguagens, codigos e suas tecnologias': 'Linguagens',
+  'linguagens e codigos': 'Linguagens',
+  'ciencias humanas': 'Ciências Humanas',
+  'ciencias humanas e suas tecnologias': 'Ciências Humanas',
+  'ciencias humanas e sociais aplicadas': 'Ciências Humanas',
+  'ciencias da natureza': 'Ciências da Natureza',
+  'ciencias da natureza e suas tecnologias': 'Ciências da Natureza',
+  'exatas': 'Exatas',
+  'matematica': 'Exatas',
+  'matematica e suas tecnologias': 'Exatas'
+};
+function normalizeSubjectName(value) {
+  const key = normalizeSearch(value);
+  return Object.keys(SUBJECT_AREA).find(name => normalizeSearch(name) === key) || SUBJECT_ALIASES[key] || '';
+}
+function normalizeAreaName(value) {
+  const key = normalizeSearch(value);
+  return AREA_ALIASES[key] || SUBJECT_AREA[normalizeSubjectName(value)] || '';
+}
+
 function normalizeOptions(raw) {
   if (Array.isArray(raw)) return Object.fromEntries(raw.map((item, index) => [LETTERS[index] || `O${index + 1}`, typeof item === 'string' ? item : str(item?.text ?? item?.statement ?? (Array.isArray(item?.content ?? item?.blocks) ? blockPlainText(normalizeBlocks(item.content ?? item.blocks)) : ''))]));
   if (raw && typeof raw === 'object') return Object.fromEntries(Object.entries(raw).map(([key, value]) => [String(key).toUpperCase(), typeof value === 'string' ? value : str(value?.text ?? value?.statement ?? (Array.isArray(value?.content ?? value?.blocks) ? blockPlainText(normalizeBlocks(value.content ?? value.blocks)) : ''))]));
@@ -87,28 +129,12 @@ function linkedQuestionIdsFromTextBase(item) {
 
 function normalizeQuestion(raw, packageMeta = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Há um item de questão que não é um objeto válido.');
-  let subject = str(raw.subject ?? raw.materia);
-  const rawArea = str(raw.area ?? raw.areaConhecimento ?? raw.area_conhecimento);
-  const subjectByNormalizedName = value => {
-    const key = normalizeSearch(value);
-    return Object.keys(SUBJECT_AREA).find(name => normalizeSearch(name) === key) || '';
-  };
-  const normalizedSubject = subjectByNormalizedName(subject);
-  if (normalizedSubject) subject = normalizedSubject;
-  const areaAsSubject = subjectByNormalizedName(rawArea);
-  if (!SUBJECT_AREA[subject] && areaAsSubject) subject = areaAsSubject;
-  const normalizeArea = value => {
-    const key = normalizeSearch(value);
-    return ({
-      'linguagens': 'Linguagens', 'linguagens e suas tecnologias': 'Linguagens',
-      'ciencias humanas': 'Ciências Humanas', 'ciencias humanas e suas tecnologias': 'Ciências Humanas',
-      'ciencias da natureza': 'Ciências da Natureza', 'ciencias da natureza e suas tecnologias': 'Ciências da Natureza',
-      'exatas': 'Exatas', 'matematica': 'Exatas'
-    })[key] || '';
-  };
-  // Subject mapping is authoritative: Português always belongs to Linguagens,
-  // including packages that accidentally put the subject in the area field.
-  const area = SUBJECT_AREA[subject] || (areaAsSubject ? SUBJECT_AREA[areaAsSubject] : '') || normalizeArea(rawArea) || '';
+  const rawSubject = str(raw.subject) || str(raw.materia);
+  const rawArea = str(raw.area) || str(raw.areaConhecimento) || str(raw.area_conhecimento);
+  // Older package generators sometimes put the subject name in the area field
+  // (or vice versa). Canonicalize both fields before validating the question.
+  let subject = normalizeSubjectName(rawSubject) || normalizeSubjectName(rawArea) || rawSubject;
+  const area = SUBJECT_AREA[subject] || normalizeAreaName(rawArea) || normalizeAreaName(rawSubject) || '';
   const rawType = str(raw.type ?? raw.questionType ?? raw.tipo).toLowerCase();
   const type = ['true_false', 'verdadeiro_falso', 'vf'].includes(rawType) ? 'true_false'
     : ['assertion_set', 'multiple_assertions', 'afirmacoes', 'assercoes'].includes(rawType) ? 'assertion_set'
@@ -635,6 +661,18 @@ export function mergeQuestion(existing, incoming) {
   const merged = { ...existing };
   const scalarFields = ['area', 'subject', 'primaryTopic', 'difficulty', 'statement', 'explanation', 'textBaseId'];
   for (const field of scalarFields) if (!merged[field] && incoming[field]) merged[field] = incoming[field];
+  // Repair old records whose area was saved independently of the subject, as
+  // well as records that stored a subject/area in the opposite field.
+  const canonicalSubject = normalizeSubjectName(existing.subject)
+    || normalizeSubjectName(incoming.subject)
+    || normalizeSubjectName(existing.area)
+    || normalizeSubjectName(incoming.area);
+  if (canonicalSubject) {
+    merged.subject = canonicalSubject;
+    merged.area = SUBJECT_AREA[canonicalSubject];
+  } else if (!merged.area) {
+    merged.area = normalizeAreaName(existing.area) || normalizeAreaName(incoming.area) || merged.area || '';
+  }
   for (const field of ['secondaryTopics', 'relatedSubjects', 'subtopics', 'prerequisites', 'skills', 'errorCategories']) merged[field] = [...new Set([...(merged[field] || []), ...(incoming[field] || [])])];
   if ((!merged.contentBlocks || !merged.contentBlocks.length) && incoming.contentBlocks?.length) merged.contentBlocks = incoming.contentBlocks;
   if ((!merged.commandBlocks || !merged.commandBlocks.length) && incoming.commandBlocks?.length) merged.commandBlocks = incoming.commandBlocks;

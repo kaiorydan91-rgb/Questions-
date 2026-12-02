@@ -1,6 +1,6 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js';
-import { readZip, writeZip, downloadBlob } from './zip.js';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.8.7';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.8.7';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.8.7';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -40,6 +40,47 @@ const TOPIC_SUBJECTS = {
   'História do Brasil': ['História'], 'História Geral': ['História'], 'Filosofia': ['Filosofia'], 'Sociologia': ['Sociologia']
 };
 const SUBJECT_AREAS = Object.fromEntries(Object.entries(SUBJECTS).flatMap(([area, subjects]) => subjects.map(subject => [subject, area])));
+const SUBJECT_ALIASES = {
+  'lingua portuguesa': 'Português', 'linguagem portuguesa': 'Português',
+  'portugues brasileiro': 'Português', 'portugues e literatura': 'Português',
+  'lingua inglesa': 'Inglês', 'english': 'Inglês', 'ingles lingua estrangeira': 'Inglês',
+  'lingua espanhola': 'Espanhol', 'spanish': 'Espanhol', 'espanhol lingua estrangeira': 'Espanhol',
+  'educacao fisica': 'Educação Física', 'educacao fisica e esportes': 'Educação Física',
+  'historia geral': 'História', 'historia do brasil': 'História',
+  'matematica e suas tecnologias': 'Matemática'
+};
+function canonicalSubject(value) {
+  const key = normalizeSearch(value);
+  if (!key) return '';
+  const exact = Object.keys(SUBJECT_AREAS).find(subject => normalizeSearch(subject) === key);
+  return exact || SUBJECT_ALIASES[key] || '';
+}
+function canonicalArea(value) {
+  const key = normalizeSearch(value);
+  const aliases = {
+    'linguagens': 'Linguagens',
+    'linguagens e suas tecnologias': 'Linguagens',
+    'linguagens codigos e suas tecnologias': 'Linguagens',
+    'linguagens e codigos e suas tecnologias': 'Linguagens',
+    'linguagens, codigos e suas tecnologias': 'Linguagens',
+    'linguagens e codigos': 'Linguagens',
+    'ciencias humanas': 'Ciências Humanas',
+    'ciencias humanas e suas tecnologias': 'Ciências Humanas',
+    'ciencias humanas e sociais aplicadas': 'Ciências Humanas',
+    'ciencias da natureza': 'Ciências da Natureza',
+    'ciencias da natureza e suas tecnologias': 'Ciências da Natureza',
+    'exatas': 'Exatas', 'matematica': 'Exatas',
+    'matematica e suas tecnologias': 'Exatas'
+  };
+  return aliases[key] || SUBJECT_AREAS[canonicalSubject(value)] || '';
+}
+function questionSubject(question) {
+  return canonicalSubject(question?.subject) || canonicalSubject(question?.area) || String(question?.subject || '');
+}
+function questionArea(question) {
+  const subject = questionSubject(question);
+  return SUBJECT_AREAS[subject] || canonicalArea(question?.area) || canonicalArea(question?.subject) || String(question?.area || '');
+}
 const HIGHLIGHT_PALETTE = [
   { id: 'gold', label: 'Dourado', hex: '#F0C96B' },
   { id: 'blue', label: 'Azul', hex: '#79B5E3' },
@@ -93,7 +134,7 @@ function getQuestionHighlightColor(question) {
   const subject = String(question?.subject || '').trim();
   const configured = getHighlightColorMap()[subject];
   if (configured && HIGHLIGHT_PALETTE.some(color => color.hex === configured)) return configured;
-  const area = question?.area || SUBJECT_AREAS[subject];
+  const area = SUBJECT_AREAS[canonicalSubject(subject)] || canonicalArea(question?.area) || question?.area;
   return AREA_HIGHLIGHT_DEFAULTS[area] || '#F0C96B';
 }
 function answerCorrectionReleased(answer, config, final = false) {
@@ -202,6 +243,7 @@ function openModal(title, body, footer = '', eyebrow = 'GRAFIA QUESTIONS') {
   $('#modal').scrollTop = 0;
 }
 function closeModal() {
+  $('#modal').classList.remove('task-builder-modal');
   $('#modalBackdrop').classList.add('hidden');
   unobserveAssetImages($('#modalBody'));
   $('#modalBody').innerHTML = '';
@@ -223,6 +265,26 @@ async function refreshData(render = true) {
   state.data.aliases ||= [];
   state.data.topics ||= [];
   state.data.settings ||= [];
+  // Repair classifications saved by earlier imports. The subject is authoritative,
+  // so Portuguese and its aliases always resolve to Linguagens on existing devices too.
+  const classificationRepairs = [];
+  state.data.questions = state.data.questions.map(question => {
+    const subject = questionSubject(question);
+    const expectedArea = SUBJECT_AREAS[subject] || canonicalArea(question.area) || canonicalArea(question.subject);
+    if (!expectedArea || (question.subject === subject && question.area === expectedArea)) return question;
+    const corrected = { ...question, subject, area: expectedArea };
+    classificationRepairs.push(corrected);
+    return corrected;
+  });
+  if (classificationRepairs.length) {
+    // Write in bounded batches so a large existing bank does not create one
+    // oversized IndexedDB transaction during the first launch after updating.
+    for (let index = 0; index < classificationRepairs.length; index += 250) {
+      await writeBatch(state.db, { questions: classificationRepairs.slice(index, index + 250) });
+    }
+    questionMapSource = null;
+    sortedQuestionsSource = null;
+  }
   // The activity picker only exposes the fixed 100-topic catalog and topics
   // deliberately saved by the user. Legacy question-derived entries are purged.
   const savedTopics = state.data.topics.filter(isCustomTopic);
@@ -334,7 +396,7 @@ function renderHome() {
   $('#areaQuestionTotal').textContent = `${questions.length} ${questions.length === 1 ? 'questão' : 'questões'}`;
   $$('#homeAreas .area-card').forEach(card => {
     const area = card.dataset.filterArea;
-    card.querySelector('strong').textContent = questions.filter(q => q.area === area).length;
+    card.querySelector('strong').textContent = questions.filter(q => questionArea(q) === area).length;
   });
   if (!answered.length) {
     $('#homePerformance').classList.remove('hidden');
@@ -376,7 +438,7 @@ function renderBank() {
   const type = $('#filterType').value;
   const onlyFavorites = $('#onlyFavorites').checked;
   const list = sortedQuestions().filter(q =>
-    (!search || questionSearchText(q).includes(search)) && (!area || q.area === area) && (!subject || q.subject === subject) && (!difficulty || q.difficulty === difficulty) && (!type || q.type === type) && (!onlyFavorites || q.favorite)
+    (!search || questionSearchText(q).includes(search)) && (!area || questionArea(q) === area) && (!subject || questionSubject(q) === subject) && (!difficulty || q.difficulty === difficulty) && (!type || q.type === type) && (!onlyFavorites || q.favorite)
   );
   const pageCount = Math.max(1, Math.ceil(list.length / BANK_PAGE_SIZE));
   state.bankPage = Math.min(state.bankPage, pageCount);
@@ -389,7 +451,7 @@ function renderBank() {
     $('#bankPagination').innerHTML = '';
     return;
   }
-  $('#bankList').innerHTML = visible.map(q => `<article class="question-row"><div class="question-number">${escapeHTML(String(q.sourceQuestionNumber || '•'))}</div><div><div class="question-meta"><span class="tag peach">${escapeHTML(q.subject || q.area)}</span><span class="tag">${escapeHTML(q.primaryTopic || 'Sem assunto')}</span><span class="tag">${escapeHTML(q.difficulty || 'Sem nível')}</span>${hasExplanationContent(q) ? '<span class="tag">Comentada</span>' : '<span class="tag">Gabarito</span>'}${q.images?.length ? '<span class="tag">Imagem</span>' : ''}${(q.relatedSubjects||[]).map(item=>`<span class="tag">Interdisciplinar: ${escapeHTML(item)}</span>`).join('')}${q.classificationConfidence != null ? `<span class="tag">Classificação ${Math.round(q.classificationConfidence*100)}% confiança</span>` : ''}</div><h3>${escapeHTML(q.id)}</h3><p>${questionPreviewText(q)}</p>${renderQuestionReferences(q)}</div><div class="row-actions"><button class="icon-action ${q.favorite ? 'active' : ''}" data-action="favorite" data-id="${safeAttr(q.id)}" title="${q.favorite ? 'Remover favorita' : 'Favoritar'}">${q.favorite ? '★' : '☆'}</button><button class="icon-action" data-open-question="${safeAttr(q.id)}" title="Abrir questão">↗</button></div></article>`).join('');
+  $('#bankList').innerHTML = visible.map(q => `<article class="question-row"><div class="question-number">${escapeHTML(String(q.sourceQuestionNumber || '•'))}</div><div><div class="question-meta"><span class="tag peach">${escapeHTML(questionSubject(q) || questionArea(q))}</span><span class="tag">${escapeHTML(q.primaryTopic || 'Sem assunto')}</span><span class="tag">${escapeHTML(q.difficulty || 'Sem nível')}</span>${hasExplanationContent(q) ? '<span class="tag">Comentada</span>' : '<span class="tag">Gabarito</span>'}${q.images?.length ? '<span class="tag">Imagem</span>' : ''}${(q.relatedSubjects||[]).map(item=>`<span class="tag">Interdisciplinar: ${escapeHTML(item)}</span>`).join('')}${q.classificationConfidence != null ? `<span class="tag">Classificação ${Math.round(q.classificationConfidence*100)}% confiança</span>` : ''}</div><h3>${escapeHTML(q.id)}</h3><p>${questionPreviewText(q)}</p>${renderQuestionReferences(q)}</div><div class="row-actions"><button class="icon-action ${q.favorite ? 'active' : ''}" data-action="favorite" data-id="${safeAttr(q.id)}" title="${q.favorite ? 'Remover favorita' : 'Favoritar'}">${q.favorite ? '★' : '☆'}</button><button class="icon-action" data-open-question="${safeAttr(q.id)}" title="Abrir questão">↗</button></div></article>`).join('');
   $('#bankPagination').innerHTML = pageCount > 1 ? `<span class="fine-print">Página ${state.bankPage} de ${pageCount}</span><div class="pagination-actions"><button class="button secondary" data-bank-page="${Math.max(1,state.bankPage-1)}" ${state.bankPage===1?'disabled':''}>Anterior</button><button class="button secondary" data-bank-page="${Math.min(pageCount,state.bankPage+1)}" ${state.bankPage===pageCount?'disabled':''}>Próxima</button></div>` : '';
 }
 
@@ -509,7 +571,7 @@ function eligibleQuestions() {
   const answeredIds = new Set(state.data.answers.filter(a => completedActivityIds.has(a.activityId) && a.response !== '' && a.response != null && a.isCorrect != null).map(a => a.questionId));
   const dueIds = new Set(state.data.reviews.filter(r => r.status !== 'completed' && Date.parse(r.dueAt) <= Date.now()).map(r => r.questionId));
   const filtered = state.data.questions.filter(q => {
-    const contentMatch = !hasContentFilters || areas.includes(q.area) || subjects.includes(q.subject);
+    const contentMatch = !hasContentFilters || areas.includes(questionArea(q)) || subjects.includes(questionSubject(q));
     const questionTopics = topicValues(q).map(normalizeSearch);
     const topicMatch = !normalizedTopics.length || normalizedTopics.some(topic => questionTopics.some(value => value.includes(topic)));
     return contentMatch && topicMatch && (!difficulty || q.difficulty === difficulty) && (includeSolved || !answeredIds.has(q.id));
@@ -552,7 +614,7 @@ function buildActivityTopicCatalog() {
       let stat = counts.get(normalized);
       if (!stat) counts.set(normalized, stat = { total: 0, pairs: new Map() });
       stat.total++;
-      const pair = `${question.area || ''}\u0000${question.subject || ''}`;
+      const pair = `${questionArea(question) || ''}\u0000${questionSubject(question) || ''}`;
       stat.pairs.set(pair, (stat.pairs.get(pair) || 0) + 1);
     }
   }
@@ -1226,7 +1288,7 @@ function renderActivityQuestionCard(q, index, options = {}) {
   const baseId = textBase?.id || '';
   const baseHtml = showBase ? `<div class="base-text" id="exam-base-${safeAttr(baseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, options.baseQuestions || [q])}</div></div>` : '';
   const returnToBase = textBase && !showBase ? `<button type="button" class="base-return" data-jump-textbase="${safeAttr(baseId)}">↩ Voltar ao texto-base</button>` : '';
-  const questionHead = `<div class="exam-q-head"><b>Questão ${index + 1}</b><div class="question-meta"><span class="tag peach">${escapeHTML(q.subject || q.area)}</span><span class="tag">${hasExplanationContent(q) ? 'Comentada' : 'Gabarito'}</span><button class="icon-action ${answer?.markedForReview ? 'active' : ''}" data-action="mark-review" data-id="${safeAttr(q.id)}" title="Marcar para revisar">⚑</button></div></div>`;
+  const questionHead = `<div class="exam-q-head"><b>Questão ${index + 1}</b><div class="question-meta"><span class="tag peach">${escapeHTML(questionSubject(q) || questionArea(q))}</span><span class="tag">${hasExplanationContent(q) ? 'Comentada' : 'Gabarito'}</span><button class="icon-action ${answer?.markedForReview ? 'active' : ''}" data-action="mark-review" data-id="${safeAttr(q.id)}" title="Marcar para revisar">⚑</button></div></div>`;
   const leadHtml = showBase ? `${baseHtml}${questionHead}` : `${questionHead}${returnToBase}`;
   return `<article class="glass-card exam-question ${showBase ? 'exam-question-base' : ''}" data-question-card="${safeAttr(q.id)}" id="exam-q-${safeAttr(q.id)}">${leadHtml}${renderQuestionComposition(q)}${renderResponseOptions(q, answer?.response || '', answer, config)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}<div class="question-tools">${renderConfidenceControl(q.id, answer || {})}<div class="question-answer-actions" id="question-answer-actions-${safeAttr(q.id)}">${renderQuestionAnswerActions(q, answer, config)}</div></div><div id="feedback-${safeAttr(q.id)}">${renderQuestionFeedback(q, answer, config)}</div></article>`;
 }
@@ -1496,7 +1558,7 @@ async function renderResult(activity) {
     });
     return [...map.entries()].sort((a,b)=>b[1].total-a[1].total || a[0].localeCompare(b[0],'pt-BR')).map(([name,item]) => `<div class="result-breakdown-row"><span><b>${escapeHTML(name)}</b><small>${item.correct}/${item.answered} acertos · ${item.blank} em branco · ${item.total} questões</small></span><strong>${item.answered ? `${Math.round(item.correct/item.answered*100)}%` : '—'}</strong></div>`).join('');
   };
-  const resultBreakdown = `<section class="glass-card result-breakdown"><div class="eyebrow">DIAGNÓSTICO DA ATIVIDADE</div><div class="result-breakdown-grid"><div><h3>Por matéria</h3>${renderResultBreakdown(question=>question.subject||question.area)}</div><div><h3>Por dificuldade</h3>${renderResultBreakdown(question=>question.difficulty||'Sem nível')}</div></div></section>`;
+  const resultBreakdown = `<section class="glass-card result-breakdown"><div class="eyebrow">DIAGNÓSTICO DA ATIVIDADE</div><div class="result-breakdown-grid"><div><h3>Por matéria</h3>${renderResultBreakdown(question=>questionSubject(question)||questionArea(question))}</div><div><h3>Por dificuldade</h3>${renderResultBreakdown(question=>question.difficulty||'Sem nível')}</div></div></section>`;
   const renderedResultTextBases = new Set();
   $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="exam-title">${escapeHTML(activity.title)}</div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div><button class="button secondary" data-action="new-activity">Nova atividade</button></div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos de ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</strong><span>pontuação líquida</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div><div class="result-tri-row"><div><b>${result.triEstimate ? `θ ${result.triEstimate.theta.toFixed(2).replace('.',',')}` : 'θ indisponível'}</b></div><div><b>${result.difficultyConsistency ? `${result.difficultyConsistency.percentage}%` : '—'}</b></div></div></article>${resultBreakdown}<div class="eyebrow">REVISÃO DAS RESPOSTAS</div><div style="height:10px"></div><div>${questions.map((q,index) => {
     const answer = state.activityAnswers.get(q.id) || {};
@@ -1512,7 +1574,7 @@ async function renderResult(activity) {
     const textBase = textBaseById(q.textBaseId);
     const showTextBase = Boolean(textBase && !renderedResultTextBases.has(q.textBaseId));
     if (showTextBase) renderedResultTextBases.add(q.textBaseId);
-    return `<article class="result-question">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questions.filter(item => item.textBaseId === q.textBaseId))}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(q.subject || '')}</span><span class="tag ${status === 'Correta' ? 'peach' : ''}">${status}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement">${renderQuestionComposition(q)}</div><p>Sua resposta: <b>${userValue}</b> · Gabarito: <b>${escapeHTML(rightLabel)}</b></p>${selectedAlternativeExplanation || selectedAlternativeImages ? `<div class="alternative-comment ${complete && responseIsCorrect(q, answer.response) ? 'correct' : 'wrong'}"><b>Comentário da alternativa selecionada (${escapeHTML(selectedKey)})</b>${selectedAlternativeExplanation ? `<p>${richText(selectedAlternativeExplanation)}</p>` : ''}${selectedAlternativeImages}</div>` : ''}${q.explanation || generalExplanationImages ? `<div class="full-explanation"><b>Resolução completa</b>${q.explanation ? `<p>${richText(q.explanation)}</p>` : ''}${generalExplanationImages}</div>` : ''}${complete && !responseIsCorrect(q,answer.response) ? `<label class="error-reason-inline"><span>O que melhor explica esse erro?</span><select data-error-reason data-answer-id="${safeAttr(answer.id)}"><option value="">Selecione o motivo</option><option value="content" ${answer.errorReason==='content'?'selected':''}>Falta de conteúdo</option><option value="interpretation" ${answer.errorReason==='interpretation'?'selected':''}>Interpretação do enunciado</option><option value="calculation" ${answer.errorReason==='calculation'?'selected':''}>Erro de cálculo</option><option value="confusion" ${answer.errorReason==='confusion'?'selected':''}>Confusão conceitual</option><option value="time" ${answer.errorReason==='time'?'selected':''}>Gestão do tempo</option><option value="insecurity" ${answer.errorReason==='insecurity'?'selected':''}>Insegurança na escolha</option><option value="other" ${answer.errorReason==='other'?'selected':''}>Outro motivo</option></select></label>` : ''}<button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
+    return `<article class="result-question">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questions.filter(item => item.textBaseId === q.textBaseId))}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(questionSubject(q) || questionArea(q) || '')}</span><span class="tag ${status === 'Correta' ? 'peach' : ''}">${status}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement">${renderQuestionComposition(q)}</div><p>Sua resposta: <b>${userValue}</b> · Gabarito: <b>${escapeHTML(rightLabel)}</b></p>${selectedAlternativeExplanation || selectedAlternativeImages ? `<div class="alternative-comment ${complete && responseIsCorrect(q, answer.response) ? 'correct' : 'wrong'}"><b>Comentário da alternativa selecionada (${escapeHTML(selectedKey)})</b>${selectedAlternativeExplanation ? `<p>${richText(selectedAlternativeExplanation)}</p>` : ''}${selectedAlternativeImages}</div>` : ''}${q.explanation || generalExplanationImages ? `<div class="full-explanation"><b>Resolução completa</b>${q.explanation ? `<p>${richText(q.explanation)}</p>` : ''}${generalExplanationImages}</div>` : ''}${complete && !responseIsCorrect(q,answer.response) ? `<label class="error-reason-inline"><span>O que melhor explica esse erro?</span><select data-error-reason data-answer-id="${safeAttr(answer.id)}"><option value="">Selecione o motivo</option><option value="content" ${answer.errorReason==='content'?'selected':''}>Falta de conteúdo</option><option value="interpretation" ${answer.errorReason==='interpretation'?'selected':''}>Interpretação do enunciado</option><option value="calculation" ${answer.errorReason==='calculation'?'selected':''}>Erro de cálculo</option><option value="confusion" ${answer.errorReason==='confusion'?'selected':''}>Confusão conceitual</option><option value="time" ${answer.errorReason==='time'?'selected':''}>Gestão do tempo</option><option value="insecurity" ${answer.errorReason==='insecurity'?'selected':''}>Insegurança na escolha</option><option value="other" ${answer.errorReason==='other'?'selected':''}>Outro motivo</option></select></label>` : ''}<button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
   }).join('')}</div><div class="exam-bottom"><button class="button secondary" data-page="performance">Ver desempenho</button><button class="button primary" data-action="new-activity">Voltar ao gerador</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
   $('.activity-layout').classList.add('hidden'); $('#pendingTaskSection')?.classList.add('hidden'); $('#savedActivitiesSection')?.classList.add('hidden'); $('#activityNoQuestions').classList.add('hidden'); $('#activitySession').classList.remove('hidden');
@@ -1542,8 +1604,8 @@ function renderPerformance() {
 
   const uniqueSorted = values => [...new Set(values.filter(Boolean))].sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
   const filterOptions = [
-    { id: 'performanceAreaFilter', stateKey: 'performanceArea', values: uniqueSorted(state.data.questions.map(question => question.area)), placeholder: 'Todas as áreas' },
-    { id: 'performanceSubjectFilter', stateKey: 'performanceSubject', values: uniqueSorted(state.data.questions.map(question => question.subject)), placeholder: 'Todas as matérias' },
+    { id: 'performanceAreaFilter', stateKey: 'performanceArea', values: uniqueSorted(state.data.questions.map(questionArea)), placeholder: 'Todas as áreas' },
+    { id: 'performanceSubjectFilter', stateKey: 'performanceSubject', values: uniqueSorted(state.data.questions.map(questionSubject)), placeholder: 'Todas as matérias' },
     { id: 'performanceTopicFilter', stateKey: 'performanceTopic', values: uniqueSorted(state.data.questions.flatMap(question => topicValues(question))), placeholder: 'Todos os assuntos' }
   ];
   for (const item of filterOptions) {
@@ -1555,7 +1617,7 @@ function renderPerformance() {
     state[item.stateKey] = select.value;
   }
   const filters = { area: state.performanceArea, subject: state.performanceSubject, topic: state.performanceTopic };
-  const matchesQuestion = question => Boolean(question) && (!filters.area || question.area === filters.area) && (!filters.subject || question.subject === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
+  const matchesQuestion = question => Boolean(question) && (!filters.area || questionArea(question) === filters.area) && (!filters.subject || questionSubject(question) === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
   const buildActivityData = activities => activities.map(activity => ({ activity, records: activityPerformanceRecords(activity).filter(record => matchesQuestion(record.question)) })).filter(item => item.records.length);
   const activityData = buildActivityData(completedActivities);
   const allRecords = activityData.flatMap(item => item.records);
@@ -1616,8 +1678,8 @@ function renderPerformance() {
     const stats = [...map.entries()].map(([name,item]) => ({ name,...item, percentage: Math.round(item.correct / item.total * 100) })).sort((a,b) => b.total - a.total || a.name.localeCompare(b.name,'pt-BR'));
     $(`#${targetId}`).innerHTML = stats.length ? stats.map(item => `<div class="bar-item"><div class="bar-label"><span>${escapeHTML(item.name)}</span><b>${item.percentage}% · ${item.total} respostas</b></div><div class="bar-track"><i style="width:${item.percentage}%"></i></div></div>`).join('') : `<div class="empty-inline">${emptyText}</div>`;
   };
-  renderDistribution(answeredRecords, question => question.area, 'areaBars', 'Sem respostas por área no período.');
-  renderDistribution(answeredRecords, question => question.subject, 'subjectBars', 'Sem respostas por matéria no período.');
+  renderDistribution(answeredRecords, question => questionArea(question), 'areaBars', 'Sem respostas por área no período.');
+  renderDistribution(answeredRecords, question => questionSubject(question), 'subjectBars', 'Sem respostas por matéria no período.');
   renderDistribution(answeredRecords, question => question.difficulty, 'difficultyBars', 'Sem respostas classificadas por dificuldade.');
 
   const topicMap = new Map();
@@ -1625,8 +1687,8 @@ function renderPerformance() {
     const question = record.question;
     const topics = topicValues(question);
     for (const topic of topics.length ? topics : ['Sem assunto']) {
-      const key = `${question.subject || question.area || 'Conteúdo'} · ${topic}`;
-      const item = topicMap.get(key) || { subject: question.subject || question.area || 'Conteúdo', topic, total: 0, correct: 0 };
+      const key = `${questionSubject(question) || questionArea(question) || 'Conteúdo'} · ${topic}`;
+      const item = topicMap.get(key) || { subject: questionSubject(question) || questionArea(question) || 'Conteúdo', topic, total: 0, correct: 0 };
       item.total++; if (record.isCorrect) item.correct++;
       topicMap.set(key,item);
     }
@@ -1670,7 +1732,7 @@ function renderPerformance() {
   $('#studyRecommendations').innerHTML = recommendations.map(item => {
     const priority = item.total >= 5 && item.accuracy < .6;
     const label = priority ? 'Prioridade alta' : 'Consolidar';
-    const ids = state.data.questions.filter(question => (question.subject || question.area || 'Conteúdo') === item.subject && topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(item.topic))).map(question => question.id);
+    const ids = state.data.questions.filter(question => (questionSubject(question) || questionArea(question) || 'Conteúdo') === item.subject && topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(item.topic))).map(question => question.id);
     return `<article class="recommendation-item"><div><span class="tag ${priority ? 'danger-tag' : 'warning-tag'}">${label}</span><b>${escapeHTML(item.name)}</b><small>${Math.round(item.accuracy * 100)}% de precisão · ${item.total} respostas analisadas${item.total < 5 ? ' · amostra ainda limitada' : ''}</small></div><button class="button small secondary" data-action="create-pending-topic-task" data-subject="${safeAttr(item.subject)}" data-topic="${safeAttr(item.topic)}" ${ids.length ? '' : 'disabled'}>Criar tarefa</button></article>`;
   }).join('') || '<div class="empty-inline">Ainda não há dados suficientes para recomendações confiáveis. Continue resolvendo atividades para formar seu diagnóstico.</div>';
 
@@ -1739,7 +1801,7 @@ function activityPerformanceRecords(activity) {
 }
 function renderTriEstimate(_answers, selectedActivities = null, filters = {}) {
   const completedActivities = Array.isArray(selectedActivities) ? selectedActivities.slice().sort((a,b) => Date.parse(b.endedAt || b.createdAt) - Date.parse(a.endedAt || a.createdAt)) : state.data.activities.filter(item => item.status === 'completed').sort((a,b) => Date.parse(b.endedAt || b.createdAt) - Date.parse(a.endedAt || a.createdAt));
-  const matchesQuestion = question => Boolean(question) && (!filters.area || question.area === filters.area) && (!filters.subject || question.subject === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
+  const matchesQuestion = question => Boolean(question) && (!filters.area || questionArea(question) === filters.area) && (!filters.subject || questionSubject(question) === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
   const recordsForActivity = activity => activityPerformanceRecords(activity).filter(record => matchesQuestion(record.question));
   const relevantActivities = completedActivities.filter(activity => recordsForActivity(activity).length);
   const latestActivity = relevantActivities[0];
@@ -1780,7 +1842,7 @@ function renderLibrary() {
   $('#notesList').innerHTML = notes.map(note => `<article class="note-card"><h3>${escapeHTML(note.title || 'Anotação sem título')}</h3><p>${escapeHTML(note.content || '')}</p><div class="note-actions"><button class="text-button" data-action="edit-note" data-id="${safeAttr(note.id)}">Editar</button><button class="text-button" data-action="delete-note" data-id="${safeAttr(note.id)}">Excluir</button></div></article>`).join('');
   const favorites = state.data.questions.filter(q => q.favorite);
   $('#favoritesEmpty').classList.toggle('hidden', favorites.length > 0);
-  $('#favoriteList').innerHTML = favorites.slice(0,12).map(q => `<div class="compact-item"><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic || q.subject)}</b><small>${escapeHTML(q.subject)}</small></span><button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir</button></div>`).join('');
+  $('#favoriteList').innerHTML = favorites.slice(0,12).map(q => `<div class="compact-item"><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic || questionSubject(q) || questionArea(q))}</b><small>${escapeHTML(questionSubject(q) || questionArea(q))}</small></span><button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir</button></div>`).join('');
   $('#collectionsEmpty').classList.toggle('hidden', state.data.collections.length > 0);
   $('#collectionsList').innerHTML = state.data.collections.map(collection => `<button class="collection-chip" data-action="open-collection" data-id="${safeAttr(collection.id)}">▣ ${escapeHTML(collection.title)} <small>${collection.questionIds?.length || 0}</small></button>`).join('');
 }
@@ -1865,8 +1927,8 @@ function renderPackageHistory() {
     const files = [...group.fileNames].join(' · ');
     const packageQuestions=group.ids.map(id=>questionById(id)).filter(Boolean);
     const imageQuestions=packageQuestions.filter(question=>(question.images||[]).length>0).length;
-    const areaLabels=[...new Set(packageQuestions.map(question=>question.area).filter(Boolean))];
-    const subjectLabels=[...new Set(packageQuestions.map(question=>question.subject).filter(Boolean))];
+    const areaLabels=[...new Set(packageQuestions.map(question=>questionArea(question)).filter(Boolean))];
+    const subjectLabels=[...new Set(packageQuestions.map(questionSubject).filter(Boolean))];
     return `<article class="package-card"><div class="package-card-heading"><div class="package-card-title-wrap"><label class="package-select"><input type="checkbox" data-package-select="${safeAttr(group.key)}" ${state.selectedPackageKeys.has(group.key)?'checked':''}/><span>Incluir na seleção</span></label><span class="tag peach">${escapeHTML(group.status)}</span><h3>${escapeHTML(group.name)}</h3><p>${formatDate(group.latestAt || group.createdAt,true)} · ${group.ids.length} questões · ${imageQuestions} com imagens · ${group.records.length} ${group.records.length===1?'importação':'operações'}</p>${areaLabels.length?`<small>Áreas: ${escapeHTML(areaLabels.slice(0,3).join(', '))}${areaLabels.length>3?` +${areaLabels.length-3}`:''}</small>`:''}${subjectLabels.length?`<small>Matérias: ${escapeHTML(subjectLabels.slice(0,4).join(', '))}${subjectLabels.length>4?` +${subjectLabels.length-4}`:''}</small>`:''}${files?`<small>Arquivos: ${escapeHTML(files)}</small>`:''}<small>${shared?`${shared} questões compartilhadas com outros pacotes`:'Sem compartilhamento identificado entre pacotes'}</small></div><span class="package-icon">▤</span></div><div class="package-actions"><button class="button small secondary" data-action="package-details" data-package-key="${safeAttr(group.key)}">Ver questões</button><button class="button small primary" data-action="create-task-from-package" data-package-key="${safeAttr(group.key)}" ${group.ids.length?'':'disabled'}>Criar tarefa</button><button class="button small danger" data-action="delete-package" data-package-key="${safeAttr(group.key)}">Excluir pacote e questões</button></div></article>`;
   }).join('');
 }
@@ -1876,7 +1938,7 @@ function findImportGroup(key) {
 }
 function openPackageDetails(key) {
   const group=findImportGroup(key); if(!group) return toast('Pacote não encontrado.');
-  const rows=group.ids.map(id=>questionById(id)).filter(Boolean).map((question,index)=>`<article class="package-question-row"><span class="question-number">${index+1}</span><div><div class="question-meta"><span class="tag peach">${escapeHTML(question.subject||question.area)}</span><span class="tag">${escapeHTML(question.difficulty||'Sem nível')}</span></div><b>${escapeHTML(question.id)}</b><p>${escapeHTML(String(question.statement||'').slice(0,220))}${String(question.statement||'').length>220?'…':''}</p><small>${escapeHTML(question.primaryTopic||'Sem assunto')} · ${question.images?.length||0} imagens</small></div><button class="button small secondary" data-open-question="${safeAttr(question.id)}">Abrir</button></article>`).join('');
+  const rows=group.ids.map(id=>questionById(id)).filter(Boolean).map((question,index)=>`<article class="package-question-row"><span class="question-number">${index+1}</span><div><div class="question-meta"><span class="tag peach">${escapeHTML(questionSubject(question)||questionArea(question))}</span><span class="tag">${escapeHTML(question.difficulty||'Sem nível')}</span></div><b>${escapeHTML(question.id)}</b><p>${escapeHTML(String(question.statement||'').slice(0,220))}${String(question.statement||'').length>220?'…':''}</p><small>${escapeHTML(question.primaryTopic||'Sem assunto')} · ${question.images?.length||0} imagens</small></div><button class="button small secondary" data-open-question="${safeAttr(question.id)}">Abrir</button></article>`).join('');
   openModal(group.name,`<div class="package-detail-summary"><b>${group.ids.length} questões</b><span>${group.records.length} registros de importação · ${formatDate(group.latestAt||group.createdAt,true)}</span></div><div class="package-question-list">${rows||'<div class="empty-inline">Nenhuma questão deste pacote está disponível.</div>'}</div>`,`<button class="button secondary" data-action="close-modal">Fechar</button><button class="button primary" data-action="create-task-from-package" data-package-key="${safeAttr(group.key)}">Criar tarefa ↗</button>`,'DETALHES DO PACOTE');
 }
 async function deletePackageContents(key, { records: suppliedRecords = null, packageId: suppliedPackageId = null, questionIds: suppliedQuestionIds = [], confirmUser = true, quiet = false } = {}) {
@@ -2077,29 +2139,46 @@ function openCombinedPackageTaskBuilder() {
   if(!ids.length) return toast('Selecione ao menos um pacote com questões disponíveis.');
   openTaskBuilderForIds(`${groups.length} pacotes selecionados`,ids,{type:'packages',packageKeys:groups.map(group=>group.key)});
 }
+function buildTaskFilterGroup(title,key,values) {
+  const countId = `packageTask${key[0].toUpperCase()+key.slice(1)}Count`;
+  const choices = values.map(value => `<button type="button" class="task-filter-choice" data-task-filter-toggle="${key}" data-task-filter-value="${safeAttr(value)}" aria-pressed="false"><span class="task-filter-check" aria-hidden="true">✓</span><span class="task-filter-choice-label">${escapeHTML(value)}</span></button>`).join('');
+  return `<section class="task-filter-panel task-filter-panel-${key}"><header class="task-filter-panel-heading"><div><b>${title}</b><small id="${countId}">Todas</small></div><div class="task-filter-panel-actions"><button type="button" data-task-filter-bulk="${key}" data-task-filter-bulk-action="all">Todas</button><button type="button" data-task-filter-bulk="${key}" data-task-filter-bulk-action="clear">Limpar</button></div></header><div class="task-filter-options task-filter-options-${key}">${choices || '<small class="task-filter-empty">Nenhuma opção disponível neste pacote.</small>'}</div></section>`;
+}
 function openTaskBuilderForIds(packageName,allIds,source) {
   const ids=allIds.filter(id=>questionById(id)); if(!ids.length) return toast('Não há questões disponíveis nesta seleção.');
-  state.importTaskDraft={packageKey:source.packageKey||null,packageName,source,ids,selectedIds:new Set(),manualPage:0};
+  state.importTaskDraft={packageKey:source.packageKey||null,packageName,source,ids,selectedIds:new Set(),filters:{areas:[],subjects:[],topics:[]},manualPage:0};
   const questions=ids.map(id=>questionById(id)).filter(Boolean);
-  const areas=[...new Set(questions.map(q=>q.area).filter(Boolean))].sort();
-  const subjects=[...new Set(questions.map(q=>q.subject).filter(Boolean))].sort();
+  const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const options=(values,label)=>`<option value="">${label}</option>${values.map(value=>`<option value="${safeAttr(value)}">${escapeHTML(value)}</option>`).join('')}`;
-  const body=`<div class="task-builder-intro"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><label class="field-label">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label><div class="field-grid package-task-filters"><label><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade aleatória</option><option value="manual">Selecionar manualmente</option></select></label><label><span>Área</span><select id="packageTaskArea" multiple size="3">${areas.map(value=>`<option value="${safeAttr(value)}">${escapeHTML(value)}</option>`).join('')}</select><small class="field-hint">Você pode marcar mais de uma área; sem seleção, todas serão consideradas.</small></label><label><span>Matéria</span><select id="packageTaskSubject" multiple size="4">${subjects.map(value=>`<option value="${safeAttr(value)}">${escapeHTML(value)}</option>`).join('')}</select><small class="field-hint">Selecione várias matérias, se desejar.</small></label><label><span>Assunto / subassunto</span><select id="packageTaskTopic" multiple size="4">${topics.map(value=>`<option value="${safeAttr(value)}">${escapeHTML(value)}</option>`).join('')}</select><small class="field-hint">Selecione vários assuntos ou subassuntos.</small></label><label><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div><label class="field-label hidden" id="packageTaskQuantityWrap"><span>Quantidade de questões aleatórias</span><input id="packageTaskQuantity" type="number" min="1" max="${ids.length}" value="${Math.min(20,ids.length)}"/></label><div class="task-manual-controls hidden" id="packageTaskManualControls"><div><b>Seleção manual</b><small id="packageTaskSelectionCount">0 selecionadas</small></div><div class="inline-actions"><button class="text-button" type="button" data-action="task-select-visible">Selecionar página</button><button class="text-button" type="button" data-action="task-clear-selection">Limpar seleção</button></div><div id="packageTaskQuestionList" class="task-question-list"></div><div class="task-list-pagination" id="packageTaskPagination"></div></div><label class="check-row"><input id="packageTaskShuffle" type="checkbox"/><span><b>Embaralhar a ordem das questões</b></span></label><div class="task-selection-summary" id="packageTaskSummary">Todas as questões do pacote serão incluídas.</div><div class="task-correction-settings"><b>Correção personalizada</b><label class="field-label">Momento da correção<select id="packageCorrectionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label><label class="field-label hidden" id="packageCorrectionIntervalRow">Questões por bloco<input id="packageCorrectionInterval" type="number" min="2" max="100" value="5"/></label></div>`;
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.8.7</span></div><label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label><section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small>Você pode combinar várias opções em cada grupo.</small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div><p class="task-filter-explanation">Dentro de cada grupo, as opções marcadas são somadas. Entre grupos, os filtros são combinados.</p></section><div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade aleatória</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div><label class="field-label hidden" id="packageTaskQuantityWrap"><span>Quantidade de questões aleatórias</span><input id="packageTaskQuantity" type="number" min="1" max="${ids.length}" value="${Math.min(20,ids.length)}"/></label><div class="task-manual-controls hidden" id="packageTaskManualControls"><div class="task-manual-heading"><div><b>Seleção manual</b><small id="packageTaskSelectionCount">0 selecionadas</small></div><div class="inline-actions"><button class="text-button" type="button" data-action="task-select-visible">Selecionar página</button><button class="text-button" type="button" data-action="task-clear-selection">Limpar seleção</button></div></div><div id="packageTaskQuestionList" class="task-question-list"></div><div class="task-list-pagination" id="packageTaskPagination"></div></div><label class="check-row task-builder-shuffle"><input id="packageTaskShuffle" type="checkbox"/><span><b>Embaralhar a ordem das questões</b></span></label><div class="task-selection-summary" id="packageTaskSummary">Todas as questões do pacote serão incluídas.</div><div class="task-correction-settings"><b>Correção personalizada</b><label class="field-label">Momento da correção<select id="packageCorrectionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label><label class="field-label hidden" id="packageCorrectionIntervalRow">Questões por bloco<input id="packageCorrectionInterval" type="number" min="2" max="100" value="5"/></label></div></div>`;
   openModal('Criar tarefa a partir do pacote',body,`<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button secondary" data-action="resolve-import-task">Resolver agora ↗</button><button class="button primary" data-action="save-import-task">Adicionar às tarefas</button>`,'GERADOR DE TAREFAS');
+  $('#modal').classList.add('task-builder-modal');
   renderImportTaskBuilder();
 }
 function taskBuilderCandidates() {
   const draft=state.importTaskDraft; if(!draft) return [];
-  const selectedValues = id => [...($('#'+id)?.selectedOptions || [])].map(option=>option.value);
-  const areas=selectedValues('packageTaskArea'),subjects=selectedValues('packageTaskSubject'),topics=selectedValues('packageTaskTopic');
+  const filters=draft.filters || {areas:[],subjects:[],topics:[]};
+  const selectedSet=key=>new Set((filters[key]||[]).map(normalizeSearch));
+  const areas=selectedSet('areas'),subjects=selectedSet('subjects'),topics=selectedSet('topics');
   const difficulty=$('#packageTaskDifficulty')?.value||'';
-  const filtered = draft.ids.map(id=>questionById(id)).filter(Boolean).filter(q=>(!areas.length||areas.includes(q.area))&&(!subjects.length||subjects.includes(q.subject))&&(!topics.length||topicValues(q).some(value=>topics.some(topic=>normalizeSearch(value)===normalizeSearch(topic))))&&(!difficulty||q.difficulty===difficulty));
+  const filtered = draft.ids.map(id=>questionById(id)).filter(Boolean).filter(q=>(!areas.size||areas.has(normalizeSearch(questionArea(q))))&&(!subjects.size||subjects.has(normalizeSearch(questionSubject(q))))&&(!topics.size||topicValues(q).some(value=>topics.has(normalizeSearch(value))))&&(!difficulty||normalizeSearch(q.difficulty)===normalizeSearch(difficulty)));
   return keepOnlyCompleteTextBaseGroups(filtered, draft.ids);
 }
 function renderImportTaskBuilder() {
   const draft=state.importTaskDraft; if(!draft||!$('#packageTaskMode')) return;
   const candidates=taskBuilderCandidates();
+  const filters=draft.filters || {areas:[],subjects:[],topics:[]};
+  for (const [key,plural] of [['areas','áreas'],['subjects','matérias'],['topics','assuntos']]) {
+    const selected = filters[key] || [];
+    const count=$(`#packageTask${key[0].toUpperCase()+key.slice(1)}Count`);
+    if (count) count.textContent=selected.length ? `${selected.length} ${plural} selecionados` : 'Todas';
+    $$(`[data-task-filter-toggle="${key}"]`).forEach(button=>{
+      const active=selected.some(value=>normalizeSearch(value)===normalizeSearch(button.dataset.taskFilterValue));
+      button.classList.toggle('is-selected',active);
+      button.setAttribute('aria-pressed',String(active));
+    });
+  }
   const mode=$('#packageTaskMode').value;
   $('#packageTaskQuantityWrap').classList.toggle('hidden',mode!=='random');
   $('#packageTaskManualControls').classList.toggle('hidden',mode!=='manual');
@@ -2111,7 +2190,7 @@ function renderImportTaskBuilder() {
   const units=buildQuestionUnits(candidates);
   const pageSize=30; const pageCount=Math.max(1,Math.ceil(units.length/pageSize)); draft.manualPage=Math.min(draft.manualPage,pageCount-1);
   const visible=units.slice(draft.manualPage*pageSize,(draft.manualPage+1)*pageSize); draft.visibleUnits=visible;
-  $('#packageTaskQuestionList').innerHTML=visible.map((unit,index)=>{const ids=unit.questions.map(q=>q.id);const checked=ids.every(id=>draft.selectedIds.has(id));const first=unit.questions[0];const numbers=unit.questions.map(q=>q.sourceQuestionNumber||q.id).join(' · ');const base=textBaseById(unit.textBaseId);return `<label class="task-question-choice ${unit.shared?'task-question-choice-group':''}"><input type="checkbox" data-package-task-unit="${index}" ${checked?'checked':''}/><span><b>${unit.shared?`Bloco de texto · ${unit.questions.length} questões`:`${escapeHTML(first.id)} · ${escapeHTML(first.subject||first.area)}`}</b>${unit.shared?`<small>${escapeHTML(base?.title||'Texto-base compartilhado')} · questões ${escapeHTML(numbers)}</small>`:''}<small>${escapeHTML(first.subject||first.area)} · ${escapeHTML(first.primaryTopic||'Sem assunto')} · ${escapeHTML(first.difficulty||'Sem nível')}</small><small>${escapeHTML(String(first.statement||'').slice(0,120))}${String(first.statement||'').length>120?'…':''}</small></span></label>`;}).join('')||'<div class="empty-inline">Nenhuma questão corresponde aos filtros ou os filtros dividem um texto compartilhado.</div>';
+  $('#packageTaskQuestionList').innerHTML=visible.map((unit,index)=>{const ids=unit.questions.map(q=>q.id);const checked=ids.every(id=>draft.selectedIds.has(id));const first=unit.questions[0];const numbers=unit.questions.map(q=>q.sourceQuestionNumber||q.id).join(' · ');const base=textBaseById(unit.textBaseId);return `<label class="task-question-choice ${unit.shared?'task-question-choice-group':''}"><input type="checkbox" data-package-task-unit="${index}" ${checked?'checked':''}/><span><b>${unit.shared?`Bloco de texto · ${unit.questions.length} questões`:`${escapeHTML(first.id)} · ${escapeHTML(questionSubject(first)||questionArea(first))}`}</b>${unit.shared?`<small>${escapeHTML(base?.title||'Texto-base compartilhado')} · questões ${escapeHTML(numbers)}</small>`:''}<small>${escapeHTML(questionSubject(first)||questionArea(first))} · ${escapeHTML(first.primaryTopic||'Sem assunto')} · ${escapeHTML(first.difficulty||'Sem nível')}</small><small>${escapeHTML(String(first.statement||'').slice(0,120))}${String(first.statement||'').length>120?'…':''}</small></span></label>`;}).join('')||'<div class="empty-inline">Nenhuma questão corresponde aos filtros ou os filtros dividem um texto compartilhado.</div>';
   $('#packageTaskPagination').innerHTML=pageCount>1?`<button class="button small secondary" data-task-manual-page="${Math.max(0,draft.manualPage-1)}" ${draft.manualPage===0?'disabled':''}>Anterior</button><span>Página ${draft.manualPage+1} de ${pageCount}</span><button class="button small secondary" data-task-manual-page="${Math.min(pageCount-1,draft.manualPage+1)}" ${draft.manualPage===pageCount-1?'disabled':''}>Próxima</button>`:'';
   const count=mode==='manual'?selected.length:mode==='random'?Math.min(Number(quantity?.value)||1,max):max;
   $('#packageTaskSummary').textContent=mode==='manual'?`${count} questões selecionadas de ${max} disponíveis. Blocos compartilhados são selecionados por inteiro.`:mode==='random'?`Meta de ${count} questões entre ${max} disponíveis. Textos compartilhados têm menor peso no sorteio e nunca são separados.`:`${count} questões serão incluídas nesta tarefa; blocos compartilhados permanecem completos.`;
@@ -2166,7 +2245,7 @@ async function deletePendingTask(id) {
   await deleteRecord(state.db,'activities',id); await refreshData(); toast('Tarefa removida; as questões continuam no banco.');
 }
 async function createPendingTopicTask(subject,topic) {
-  const ids=state.data.questions.filter(question=>(question.subject||question.area||'Conteúdo')===subject&&topicValues(question).some(value=>normalizeSearch(value)===normalizeSearch(topic))).map(question=>question.id);
+  const ids=state.data.questions.filter(question=>(questionSubject(question)||questionArea(question)||'Conteúdo')===subject&&topicValues(question).some(value=>normalizeSearch(value)===normalizeSearch(topic))).map(question=>question.id);
   if(!ids.length) return toast('Não há questões disponíveis para esse assunto.');
   await createPendingTaskFromIds(ids,`Reforço · ${topic}`,{type:'recommendation',subject,topic});
 }
@@ -2211,7 +2290,7 @@ async function openQuestionDetail(id) {
   const generalExplanationHtml = question.explanation || renderExplanationImages(question)
     ? `<div class="answer-feedback correct"><b>Resolução completa</b>${question.explanation ? `<p>${richText(question.explanation)}</p>` : ''}${renderExplanationImages(question)}</div>`
     : `<div class="answer-feedback correct"><b>Gabarito: ${escapeHTML(answerLabel)}</b></div>`;
-  openModal(question.id, `<div class="question-meta"><span class="tag peach">${escapeHTML(question.area)}</span><span class="tag">${escapeHTML(question.subject)}</span><span class="tag">${escapeHTML(question.primaryTopic)}</span><span class="tag">${escapeHTML(question.difficulty || 'Sem nível')}</span>${(question.relatedSubjects||[]).map(subject=>`<span class="tag">Interdisciplinar: ${escapeHTML(subject)}</span>`).join('')}${question.classificationConfidence != null ? `<span class="tag">Classificação ${Math.round(question.classificationConfidence*100)}% confiança</span>` : ''}</div>${textBase ? `<div class="base-text"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><br>${renderTextBaseContent(textBase, textBaseQuestions)}</div>` : ''}${renderQuestionComposition(question)}<div class="answer-options">${alternatives}</div>${renderQuestionImages(question,['after_alternatives'])}${renderQuestionTables(question,['after_alternatives'])}${renderQuestionEquations(question,['after_alternatives'])}${generalExplanationHtml}${alternativeCommentsHtml ? `<h3>Comentários das alternativas</h3>${alternativeCommentsHtml}` : ''}${versionHistoryHtml}<div class="fine-print">Origem: ${escapeHTML(question.source?.name || question.source?.exam || 'Não informada')} · Identificador: ${escapeHTML(question.id)}</div>`, `<button class="button secondary" data-action="question-review" data-id="${safeAttr(id)}">Adicionar revisão</button><button class="button secondary" data-action="edit-question" data-id="${safeAttr(id)}">Editar classificação</button><button class="button primary" data-action="favorite" data-id="${safeAttr(id)}">${question.favorite ? '★ Favorita' : '☆ Favoritar'}</button>`, 'BANCO DE QUESTÕES');
+  openModal(question.id, `<div class="question-meta"><span class="tag peach">${escapeHTML(questionArea(question))}</span><span class="tag">${escapeHTML(questionSubject(question))}</span><span class="tag">${escapeHTML(question.primaryTopic)}</span><span class="tag">${escapeHTML(question.difficulty || 'Sem nível')}</span>${(question.relatedSubjects||[]).map(subject=>`<span class="tag">Interdisciplinar: ${escapeHTML(subject)}</span>`).join('')}${question.classificationConfidence != null ? `<span class="tag">Classificação ${Math.round(question.classificationConfidence*100)}% confiança</span>` : ''}</div>${textBase ? `<div class="base-text"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><br>${renderTextBaseContent(textBase, textBaseQuestions)}</div>` : ''}${renderQuestionComposition(question)}<div class="answer-options">${alternatives}</div>${renderQuestionImages(question,['after_alternatives'])}${renderQuestionTables(question,['after_alternatives'])}${renderQuestionEquations(question,['after_alternatives'])}${generalExplanationHtml}${alternativeCommentsHtml ? `<h3>Comentários das alternativas</h3>${alternativeCommentsHtml}` : ''}${versionHistoryHtml}<div class="fine-print">Origem: ${escapeHTML(question.source?.name || question.source?.exam || 'Não informada')} · Identificador: ${escapeHTML(question.id)}</div>`, `<button class="button secondary" data-action="question-review" data-id="${safeAttr(id)}">Adicionar revisão</button><button class="button secondary" data-action="edit-question" data-id="${safeAttr(id)}">Editar classificação</button><button class="button primary" data-action="favorite" data-id="${safeAttr(id)}">${question.favorite ? '★ Favorita' : '☆ Favoritar'}</button>`, 'BANCO DE QUESTÕES');
   await hydrateAssetImages($('#modalBody'));
 }
 
@@ -2252,7 +2331,7 @@ async function addReview(questionId, reason = 'Revisão adicionada manualmente')
 }
 function openEditQuestion(id) {
   const q = questionById(id); if (!q) return;
-  openModal('Editar classificação', `<form id="editQuestionForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${q.area===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${q.subject===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Assuntos secundários (separados por vírgula)<input name="secondaryTopics" value="${safeAttr((q.secondaryTopics||[]).join(', '))}"></label><label>Matérias relacionadas (interdisciplinaridade)<input name="relatedSubjects" value="${safeAttr((q.relatedSubjects||[]).join(', '))}"></label><label>Confiança da classificação (0 a 1)<input name="classificationConfidence" type="number" min="0" max="1" step="0.01" value="${safeAttr(q.classificationConfidence ?? '')}"></label><label>Subassuntos (separados por vírgula)<input name="subtopics" value="${safeAttr((q.subtopics||[]).join(', '))}"></label><label>Conhecimentos necessários (separados por vírgula)<input name="prerequisites" value="${safeAttr((q.prerequisites||[]).join(', '))}"></label><label>Habilidades (separadas por vírgula)<input name="skills" value="${safeAttr((q.skills||[]).join(', '))}"></label><label>Observação sobre a classificação<textarea name="classificationNote">${escapeHTML(q.classificationNote||'')}</textarea></label><label>Dificuldade<select name="difficulty"><option value="" ${!q.difficulty?'selected':''}>Não informada</option><option value="Fácil" ${q.difficulty==='Fácil'?'selected':''}>Fácil</option><option value="Média" ${q.difficulty==='Média'?'selected':''}>Média</option><option value="Difícil" ${q.difficulty==='Difícil'?'selected':''}>Difícil</option></select></label></form>`, `<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="save-question-edit" data-id="${safeAttr(id)}">Salvar classificação</button>`);
+  openModal('Editar classificação', `<form id="editQuestionForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${questionArea(q)===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${questionSubject(q)===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Assuntos secundários (separados por vírgula)<input name="secondaryTopics" value="${safeAttr((q.secondaryTopics||[]).join(', '))}"></label><label>Matérias relacionadas (interdisciplinaridade)<input name="relatedSubjects" value="${safeAttr((q.relatedSubjects||[]).join(', '))}"></label><label>Confiança da classificação (0 a 1)<input name="classificationConfidence" type="number" min="0" max="1" step="0.01" value="${safeAttr(q.classificationConfidence ?? '')}"></label><label>Subassuntos (separados por vírgula)<input name="subtopics" value="${safeAttr((q.subtopics||[]).join(', '))}"></label><label>Conhecimentos necessários (separados por vírgula)<input name="prerequisites" value="${safeAttr((q.prerequisites||[]).join(', '))}"></label><label>Habilidades (separadas por vírgula)<input name="skills" value="${safeAttr((q.skills||[]).join(', '))}"></label><label>Observação sobre a classificação<textarea name="classificationNote">${escapeHTML(q.classificationNote||'')}</textarea></label><label>Dificuldade<select name="difficulty"><option value="" ${!q.difficulty?'selected':''}>Não informada</option><option value="Fácil" ${q.difficulty==='Fácil'?'selected':''}>Fácil</option><option value="Média" ${q.difficulty==='Média'?'selected':''}>Média</option><option value="Difícil" ${q.difficulty==='Difícil'?'selected':''}>Difícil</option></select></label></form>`, `<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="save-question-edit" data-id="${safeAttr(id)}">Salvar classificação</button>`);
 }
 async function saveQuestionEdit(id) {
   const q = questionById(id); const form = $('#editQuestionForm'); if (!q || !form) return;
@@ -2282,7 +2361,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.8.7', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -2378,7 +2457,7 @@ function editImportQuestion(id) {
   }).join('');
   const alternatives = JSON.stringify(q.alternatives || {}, null, 2);
   const statements = (q.statements || []).map(item => item.text).join('\n');
-  openModal(`Completar ${q.id}`, `<form id="editImportForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${q.area===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${q.subject===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Texto corrido complementar (opcional)<textarea name="statement">${escapeHTML(q.statement)}</textarea><small>O conteúdo estruturado existente será preservado; este campo não substitui poemas, fórmulas ou outros blocos.</small></label>${q.type === 'multiple_choice' ? `<label>Alternativas em JSON<textarea name="alternatives" spellcheck="false">${escapeHTML(alternatives)}</textarea><small>Use um objeto com chaves A, B, C… e o texto de cada alternativa.</small></label>` : ''}${q.type === 'assertion_set' ? `<label>Afirmações (uma por linha)<textarea name="statements">${escapeHTML(statements)}</textarea></label>` : ''}<label>Gabarito${q.type === 'assertion_set' ? ' (sequência V/F, por exemplo VFV)' : q.type === 'true_false' ? ' (V ou F)' : ' (letra da alternativa)'}<input name="answer" value="${safeAttr(typeof q.answer==='string'?q.answer:JSON.stringify(q.answer))}"></label><label>Resolução geral (opcional)<textarea name="explanation">${escapeHTML(q.explanation || '')}</textarea></label><div><span class="field-title">Imagens vinculadas</span>${imageRows || '<small>Esta questão não referencia imagens.</small>'}</div></form>`, `<button class="button secondary" data-action="back-import-preview">Voltar</button><button class="button primary" data-action="save-import-question" data-id="${safeAttr(id)}">Salvar alterações</button>`, 'REVISÃO DO PACOTE');
+  openModal(`Completar ${q.id}`, `<form id="editImportForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${questionArea(q)===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${questionSubject(q)===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Texto corrido complementar (opcional)<textarea name="statement">${escapeHTML(q.statement)}</textarea><small>O conteúdo estruturado existente será preservado; este campo não substitui poemas, fórmulas ou outros blocos.</small></label>${q.type === 'multiple_choice' ? `<label>Alternativas em JSON<textarea name="alternatives" spellcheck="false">${escapeHTML(alternatives)}</textarea><small>Use um objeto com chaves A, B, C… e o texto de cada alternativa.</small></label>` : ''}${q.type === 'assertion_set' ? `<label>Afirmações (uma por linha)<textarea name="statements">${escapeHTML(statements)}</textarea></label>` : ''}<label>Gabarito${q.type === 'assertion_set' ? ' (sequência V/F, por exemplo VFV)' : q.type === 'true_false' ? ' (V ou F)' : ' (letra da alternativa)'}<input name="answer" value="${safeAttr(typeof q.answer==='string'?q.answer:JSON.stringify(q.answer))}"></label><label>Resolução geral (opcional)<textarea name="explanation">${escapeHTML(q.explanation || '')}</textarea></label><div><span class="field-title">Imagens vinculadas</span>${imageRows || '<small>Esta questão não referencia imagens.</small>'}</div></form>`, `<button class="button secondary" data-action="back-import-preview">Voltar</button><button class="button primary" data-action="save-import-question" data-id="${safeAttr(id)}">Salvar alterações</button>`, 'REVISÃO DO PACOTE');
 }
 function saveImportQuestion(id) {
   const draft = state.importDraft; const q = draft?.questions.find(item => item.id === id); const form = $('#editImportForm'); if (!q || !form) return;
@@ -2563,11 +2642,11 @@ function openCollection(id) {
   const orderedIds = collection.type === 'sourceExam' && Array.isArray(collection.originalOrder) && collection.originalOrder.length ? collection.originalOrder : (collection.questionIds || []);
   const items = orderedIds.map(questionId=>questionById(questionId)).filter(Boolean);
   const solveAction = collection.type === 'sourceExam' && items.length ? `<button class="button primary" data-action="solve-collection" data-id="${safeAttr(id)}">Resolver prova na ordem original ↗</button>` : '';
-  openModal(collection.title, `<p class="lead">${escapeHTML(collection.description || (collection.type === 'sourceExam' ? 'Prova de origem preservada com suas questões no banco geral.' : 'Coleção pessoal'))}</p><div class="compact-list">${items.map(q=>`<div class="compact-item"><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic)}</b><small>${escapeHTML(q.subject)}</small></span><button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir</button></div>`).join('') || '<div class="empty-inline">Esta coleção ainda não possui questões.</div>'}</div>${solveAction}<button class="button secondary" data-action="add-to-collection" data-id="${safeAttr(id)}">Adicionar questões do banco</button>`, `<button class="button secondary" data-action="close-modal">Fechar</button>`);
+  openModal(collection.title, `<p class="lead">${escapeHTML(collection.description || (collection.type === 'sourceExam' ? 'Prova de origem preservada com suas questões no banco geral.' : 'Coleção pessoal'))}</p><div class="compact-list">${items.map(q=>`<div class="compact-item"><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic)}</b><small>${escapeHTML(questionSubject(q) || questionArea(q))}</small></span><button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir</button></div>`).join('') || '<div class="empty-inline">Esta coleção ainda não possui questões.</div>'}</div>${solveAction}<button class="button secondary" data-action="add-to-collection" data-id="${safeAttr(id)}">Adicionar questões do banco</button>`, `<button class="button secondary" data-action="close-modal">Fechar</button>`);
 }
 function openAddToCollection(id) {
   const collection = state.data.collections.find(item=>item.id===id); if (!collection) return;
-  openModal('Adicionar questões', `<div class="modal-form"><div class="compact-list">${state.data.questions.map(q=>`<label class="check-row"><input type="checkbox" data-collection-question="${safeAttr(q.id)}" ${(collection.questionIds||[]).includes(q.id)?'checked':''}><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic)}</b><small>${escapeHTML(q.subject)}</small></span></label>`).join('') || '<div class="empty-inline">O banco está vazio.</div>'}</div></div>`, `<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="save-collection-questions" data-id="${safeAttr(id)}">Salvar seleção</button>`);
+  openModal('Adicionar questões', `<div class="modal-form"><div class="compact-list">${state.data.questions.map(q=>`<label class="check-row"><input type="checkbox" data-collection-question="${safeAttr(q.id)}" ${(collection.questionIds||[]).includes(q.id)?'checked':''}><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic)}</b><small>${escapeHTML(questionSubject(q) || questionArea(q))}</small></span></label>`).join('') || '<div class="empty-inline">O banco está vazio.</div>'}</div></div>`, `<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="save-collection-questions" data-id="${safeAttr(id)}">Salvar seleção</button>`);
 }
 async function saveCollectionQuestions(id) {
   const collection = state.data.collections.find(item=>item.id===id); if (!collection) return;
@@ -2868,7 +2947,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  await setSetting(state.db, 'appVersion', '1.8.4');
+  await setSetting(state.db, 'appVersion', '1.8.7');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -3182,6 +3261,34 @@ document.addEventListener('click', async event => {
   if (confidenceButton) { await setConfidence(confidenceButton.dataset.confidenceQuestion, confidenceButton.dataset.confidenceChoice); return; }
   const highlightColorButton = event.target.closest('[data-highlight-subject][data-highlight-color]');
   if (highlightColorButton) { await saveHighlightColor(highlightColorButton.dataset.highlightSubject, highlightColorButton.dataset.highlightColor); return; }
+  const taskFilterToggle = event.target.closest('[data-task-filter-toggle]');
+  if (taskFilterToggle) {
+    const key=taskFilterToggle.dataset.taskFilterToggle;
+    const value=taskFilterToggle.dataset.taskFilterValue;
+    const filters=state.importTaskDraft?.filters;
+    if(filters && ['areas','subjects','topics'].includes(key) && value) {
+      const current=new Map((filters[key]||[]).map(item=>[normalizeSearch(item),item]));
+      const normalized=normalizeSearch(value);
+      if(current.has(normalized)) current.delete(normalized); else current.set(normalized,value);
+      filters[key]=[...current.values()];
+      state.importTaskDraft.manualPage=0;
+      renderImportTaskBuilder();
+    }
+    return;
+  }
+  const taskFilterBulk = event.target.closest('[data-task-filter-bulk]');
+  if (taskFilterBulk) {
+    const key=taskFilterBulk.dataset.taskFilterBulk;
+    const operation=taskFilterBulk.dataset.taskFilterBulkAction;
+    const draft=state.importTaskDraft;
+    if(draft && ['areas','subjects','topics'].includes(key)) {
+      if(operation==='all') draft.filters[key]=[...new Set(draft.ids.map(id=>questionById(id)).filter(Boolean).flatMap(q=>key==='areas'?[questionArea(q)]:key==='subjects'?[questionSubject(q)]:topicValues(q)).filter(Boolean))];
+      else if(operation==='clear') draft.filters[key]=[];
+      draft.manualPage=0;
+      renderImportTaskBuilder();
+    }
+    return;
+  }
   const actionButton = event.target.closest('[data-action]');
   if (!actionButton) return;
   const action = actionButton.dataset.action;
@@ -3233,6 +3340,9 @@ document.addEventListener('click', async event => {
       renderImportTaskBuilder();
     }
     else if (action === 'task-clear-selection') { state.importTaskDraft?.selectedIds.clear(); renderImportTaskBuilder(); }
+    else if (action === 'clear-task-filters') {
+      if (state.importTaskDraft) { state.importTaskDraft.filters={areas:[],subjects:[],topics:[]}; state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); }
+    }
     else if (action === 'start-pending-task') await startPendingTask(actionButton.dataset.id);
     else if (action === 'view-activity-result') { const activity=state.data.activities.find(item=>item.id===actionButton.dataset.id&&item.status==='completed'); if(activity){state.currentActivity=activity;pageNavigate('activity');await renderResult(activity);} }
     else if (action === 'delete-pending-task') await deletePendingTask(actionButton.dataset.id);
@@ -3327,7 +3437,7 @@ document.addEventListener('change', async event => {
     if(record){const updated={...record,errorReason:target.value||null,updatedAt:nowISO()};await putRecord(state.db,'answers',updated);const index=state.data.answers.findIndex(item=>item.id===updated.id);if(index>=0)state.data.answers[index]=updated;if(state.page==='performance')renderPerformance();}
     return;
   }
-  if (target.id==='packageTaskMode' || target.id==='packageTaskArea' || target.id==='packageTaskSubject' || target.id==='packageTaskTopic' || target.id==='packageTaskDifficulty' || target.id==='packageTaskQuantity') { if(state.importTaskDraft) { state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); } return; }
+  if (target.id==='packageTaskMode' || target.id==='packageTaskDifficulty' || target.id==='packageTaskQuantity') { if(state.importTaskDraft) { state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); } return; }
   if (target.id==='packageStatusFilter' || target.id==='packageSort') { renderPackageHistory(); return; }
   if (target.id==='performancePeriod') { state.performancePeriod=target.value; renderPerformance(); return; }
   if (target.id==='performanceAreaFilter') { state.performanceArea=target.value; renderPerformance(); return; }
@@ -3436,7 +3546,7 @@ async function initialize() {
       await loadActivityAnswers(running.id);
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.8.7',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
