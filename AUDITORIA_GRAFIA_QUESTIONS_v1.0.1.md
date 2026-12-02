@@ -53,3 +53,11 @@ Esta auditoria descreve o código entregue nesta versão; ela não substitui tes
 - Selecionar novamente o mesmo intervalo: remove somente o grifo idêntico; sobreposições parciais são unificadas.
 - Re-renderização após grifar: recompõe o conteúdo pela mesma função de composição da questão, preservando mídias e blocos.
 - Navegação numérica: grade com células fixas de 42 px e espaçamento de 7 px; tamanhos não dependem da largura da coluna.
+
+
+## Revisão de interface 1.8.7
+
+A seleção múltipla do gerador de tarefas usa botões acessíveis com `aria-pressed`, sem depender de Ctrl/clique ou de `select multiple`. Os filtros são combinados por grupos: OR dentro de cada grupo e AND entre grupos. A folha, o módulo principal, banco de dados, importador, compactador e worker de importação receberam URLs versionadas; o Service Worker passou a atualizar os ativos executáveis por rede antes de recorrer ao cache offline.
+
+
+A versão interna do aplicativo gravada nas configurações locais também foi atualizada para 1.8.7; o número da versão do banco IndexedDB permaneceu inalterado, evitando migração desnecessária.

@@ -1,17 +1,17 @@
 const SCOPE_PATH = new URL(self.registration.scope).pathname;
 const SCOPE_KEY = SCOPE_PATH.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
 const CACHE_PREFIX = `grafia-questions-${SCOPE_KEY}-`;
-const CACHE_NAME = `${CACHE_PREFIX}v1.8.6`;
+const CACHE_NAME = `${CACHE_PREFIX}v1.8.7`;
 const CORE_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/app.css',
-  './js/app.js',
-  './js/db.js',
-  './js/importer.js',
-  './js/zip.js',
-  './js/import-worker.js',
+  './css/app.css?v=1.8.7',
+  './js/app.js?v=1.8.7',
+  './js/db.js?v=1.8.7',
+  './js/importer.js?v=1.8.7',
+  './js/zip.js?v=1.8.7',
+  './js/import-worker.js?v=1.8.7',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
@@ -41,23 +41,27 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === 'navigate') {
+  const isAppAsset = /\.(?:js|css|html|webmanifest)$/.test(url.pathname);
+  if (request.mode === 'navigate' || isAppAsset) {
     event.respondWith(
-      fetch(request).then(response => {
+      fetch(request, { cache: 'no-store' }).then(response => {
         if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+          caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
         }
         return response;
-      }).catch(() => caches.match('./index.html'))
+      }).catch(() => caches.open(CACHE_NAME).then(cache => cache.match(request)).then(cached => cached || caches.match('./index.html')))
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request).then(cached => cached || fetch(request).then(response => {
-      if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
+    caches.open(CACHE_NAME).then(async cache => {
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (response.ok) cache.put(request, response.clone());
       return response;
-    }))
+    })
   );
 });

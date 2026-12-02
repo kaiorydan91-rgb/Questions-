@@ -1,6 +1,6 @@
-# Grafia Questions — versão 1.8.6
+# Grafia Questions — versão 1.8.7
 
-## Atualização 1.8.6 — Revisão dos filtros e classificação da importação
+## Atualização 1.8.7 — Revisão dos filtros e classificação da importação
 
 - Substitui as listas nativas de seleção múltipla do gerador por filtros com caixas de seleção independentes, mais fáceis de usar em computador e celular.
 - Áreas, matérias e assuntos/subassuntos aceitam várias marcações simultâneas; cada grupo funciona como união e os grupos combinados funcionam como filtros conjuntos. Sem marcações em um grupo, todas as opções desse grupo são aceitas.
@@ -8,13 +8,13 @@
 - Mantém a seleção manual de questões, a regra de manter textos-base compartilhados completos e as opções de adicionar tarefa ou resolver imediatamente.
 - Amplia a normalização de matérias e áreas do ENEM: reconhece variações comuns de Português/Língua Portuguesa, História e nomes oficiais das áreas, e sempre associa Português a Linguagens.
 - Corrige também questões que já estavam salvas no banco local na primeira abertura da versão atualizada, propagando a classificação corrigida para filtros, pacotes, tarefas, grifos e indicadores de desempenho.
-- Atualiza a versão registrada no banco local e o nome do cache offline para 1.8.6, evitando que a PWA mantenha os arquivos antigos da 1.8.4/1.8.5. O formato do banco e os dados existentes não são apagados.
+- Atualiza a versão registrada no banco local e o nome do cache offline para 1.8.7, evitando que a PWA mantenha os arquivos antigos da 1.8.4/1.8.5. O formato do banco e os dados existentes não são apagados.
 
 ## Atualização 1.8.5 — Tarefas e duplicatas na importação
 
 - Incluiu filtros múltiplos por área, matéria e assunto no gerador de tarefas a partir de pacotes.
 - Incluiu ação em lote para decidir como tratar duplicatas, preservando a edição individual.
-- Corrigiu parte do reconhecimento de matérias e áreas durante a importação. Esta revisão amplia e consolida essa correção na 1.8.6.
+- Corrigiu parte do reconhecimento de matérias e áreas durante a importação. Esta revisão amplia e consolida essa correção na 1.8.7.
 
 
 ## Atualização 1.8.4 — Posicionamento de figuras após alternativas
