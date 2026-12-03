@@ -95,3 +95,12 @@ Os testes foram executados com pacotes sintéticos representativos do schema. N�
 - O seletor de imagens da importação lista os blocos existentes e permite posicionar figuras entre eles.
 - O renderizador suprime a referência antiga de um bloco visual quando a imagem foi movida para uma âncora, evitando duplicação.
 - O número estrutural do IndexedDB permaneceu inalterado; atualizada apenas a identificação da aplicação e do cache offline para 1.9.0.
+
+
+## Revisão 1.9.1 — microcopy e renderização
+
+- Removidas orientações textuais redundantes nos painéis, geradores, importação, edição de imagens, desempenho e restauração. Rótulos funcionais, mensagens de erro e confirmações de ações destrutivas/backup foram preservados.
+- Removidos os filtros `backdrop-filter` das superfícies principais, a animação de entrada das páginas e as transformações de hover em dispositivos com ponteiro de toque.
+- Ajustadas as URLs dos módulos, versão interna da aplicação e nome do cache offline para 1.9.1.
+- Nenhuma migração estrutural do IndexedDB ou alteração do schema 2.0.0.
+- Verificações executadas: sintaxe dos módulos JavaScript, IDs duplicados no HTML, referências de versão/cache e integridade do arquivo ZIP.

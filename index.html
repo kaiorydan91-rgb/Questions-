@@ -12,7 +12,7 @@
 <link href="./manifest.webmanifest" rel="manifest"/>
 <link href="./icons/icon-192.png" rel="icon" sizes="192x192"/>
 <link href="./icons/icon-192.png" rel="apple-touch-icon"/>
-<link href="./css/app.css?v=1.9.0" rel="stylesheet"/>
+<link href="./css/app.css?v=1.9.1" rel="stylesheet"/>
 <title>Grafia Questions</title>
 </head>
 <body>
@@ -33,7 +33,7 @@
 <div class="page-heading"><div><div class="eyebrow">VISÃO GERAL</div><h1>Início</h1></div></div>
 <div class="home-grid">
 <article class="glass-card hero-card">
-<div class="hero-topline"><span class="eyebrow">SEU ACERVO</span><span class="status-dot"><i></i> Armazenamento local</span></div>
+<div class="hero-topline"><span class="eyebrow">SEU ACERVO</span></div>
 <div class="hero-empty" id="homeEmpty">
 <div aria-hidden="true" class="empty-illustration"><span class="empty-sheet sheet-back"></span><span class="empty-sheet sheet-front"><b>＋</b></span></div>
 <div><h2>Seu banco ainda está vazio</h2><button class="button primary" data-action="open-import" type="button">Importar questões <span>↗</span></button></div>
@@ -78,7 +78,7 @@
 <div class="bank-toolbar"><span class="subtle-label" id="packageCount">0 pacotes</span><div class="inline-actions"><button class="button small primary" id="combineSelectedPackages" type="button" data-action="create-combined-package-task" disabled>Montar tarefa com selecionados</button><button class="text-button" type="button" data-action="clear-package-filters">Limpar filtros</button></div></div>
 </div>
 <div class="package-list" id="packageHistory"></div>
-<div class="glass-card empty-state hidden" id="packageHistoryEmpty"><span class="empty-symbol large">▤</span><h2>Nenhum pacote encontrado</h2><p>As importações aparecerão aqui depois que você adicionar questões.</p><button class="button primary" data-action="open-import">Importar questões</button></div>
+<div class="glass-card empty-state hidden" id="packageHistoryEmpty"><span class="empty-symbol large">▤</span><h2>Nenhum pacote encontrado</h2><button class="button primary" data-action="open-import">Importar questões</button></div>
 </section>
 </section>
 <section class="page" data-page-id="activity" id="page-activity">
@@ -86,7 +86,7 @@
 <section class="glass-card pending-task-panel" id="pendingTaskSection">
 <div class="card-heading"><div><div class="eyebrow">PLANEJAMENTO DE ESTUDOS</div><h2>Tarefas pendentes</h2></div><span class="tag" id="pendingTaskCount">0</span></div>
 <div class="pending-task-list" id="pendingTaskList"></div>
-<div class="empty-inline hidden" id="pendingTaskEmpty">Você ainda não tem tarefas agendadas. Crie uma tarefa a partir de um pacote ou das recomendações de desempenho.</div>
+<div class="empty-inline hidden" id="pendingTaskEmpty">Nenhuma tarefa pendente.</div>
 </section>
 <section class="glass-card saved-activities-panel hidden" id="savedActivitiesSection">
 <div class="card-heading"><div><div class="eyebrow">CONTINUE QUANDO QUISER</div><h2>Atividades salvas</h2></div><span class="tag" id="savedActivitiesCount">0</span></div>
@@ -94,7 +94,7 @@
 </section>
 <div class="activity-layout">
 <div class="glass-card builder-card">
-<div class="card-heading"><div><div class="eyebrow">01 / CONTEÚDO</div><h2>Escolha o que praticar</h2></div></div>
+<div class="card-heading"><div><div class="eyebrow">01 / CONTEÚDO</div><h2>Conteúdo</h2></div></div>
 <div class="field-grid activity-content-filters">
 <div class="full-field"><span class="field-title">Áreas de conhecimento</span><div aria-label="Selecionar áreas de conhecimento" class="filter-chip-grid" id="activityAreaFilters"></div></div>
 <div class="full-field"><span class="field-title">Matérias</span><div aria-label="Selecionar matérias" class="filter-chip-grid subject-filter-grid" id="activitySubjectFilters"></div></div>
@@ -106,17 +106,17 @@
 <div class="field-block"><span class="field-title">Elegibilidade</span><label class="check-row"><input checked="" id="includeSolved" type="checkbox"/><span><b>Incluir questões já resolvidas</b></span></label></div>
 </div>
 <div class="glass-card builder-card">
-<div class="card-heading"><div><div class="eyebrow">02 / EXPERIÊNCIA</div><h2>Personalize a correção</h2></div></div>
+<div class="card-heading"><div><div class="eyebrow">02 / EXPERIÊNCIA</div><h2>Correção</h2></div></div>
 <div class="setting-list">
-<label class="setting-row"><span><b>Momento da correção</b><small>As respostas ficam editáveis até a confirmação ou a correção do bloco.</small></span><select id="correctionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label>
-<label class="setting-row hidden" id="correctionIntervalRow"><span><b>Questões por bloco</b><small>Exemplo: corrigir a cada 5 respostas.</small></span><input class="compact-number" id="correctionInterval" type="number" min="2" max="100" value="5"/></label>
+<label class="setting-row"><span><b>Momento da correção</b></span><select id="correctionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label>
+<label class="setting-row hidden" id="correctionIntervalRow"><span><b>Questões por bloco</b></span><input class="compact-number" id="correctionInterval" type="number" min="2" max="100" value="5"/></label>
 <label class="setting-row"><span><b>Exibir comentários</b></span><select id="commentMode"><option value="available">Quando disponíveis</option><option value="result">Somente no resultado</option><option value="hidden">Não exibir durante a resolução</option></select></label>
 <label class="setting-row"><span><b>Navegação</b></span><select id="navigationMode"><option value="free">Livre</option><option value="sequential">Sequencial</option></select></label>
 <label class="setting-row"><span><b>Cronômetro</b></span><input class="switch-input" id="timerEnabled" type="checkbox"/></label>
 <label class="setting-row" id="timerDurationRow"><span><b>Tempo disponível</b></span><input class="compact-number" disabled="" id="timerMinutes" max="600" min="1" type="number" value="90"/></label>
 <label class="setting-row"><span><b>Pontuação negativa</b></span><input class="switch-input" id="negativeScoring" type="checkbox"/></label>
 </div>
-<div class="builder-footer"><div><span class="eyebrow">DISPONIBILIDADE</span><strong id="eligibleCount">0 questões elegíveis</strong><small id="eligibleHint">Importe questões para liberar a criação.</small></div><button class="button primary" disabled="" id="createActivity" type="button">Criar atividade ↗</button></div>
+<div class="builder-footer"><div><span class="eyebrow">DISPONIBILIDADE</span><strong id="eligibleCount">0 questões elegíveis</strong><small id="eligibleHint"></small></div><button class="button primary" disabled="" id="createActivity" type="button">Criar atividade ↗</button></div>
 </div>
 </div>
 <div class="glass-card empty-inline wide-empty" id="activityNoQuestions"><span class="empty-symbol">▦</span><b>Não há questões para montar uma atividade</b><button class="button secondary" data-action="open-import">Importar questões</button></div>
@@ -126,11 +126,11 @@
 <div class="page-heading"><div><div class="eyebrow">INTELIGÊNCIA DE DESEMPENHO</div><h1>Desempenho</h1></div><button class="button secondary" type="button" data-action="print-performance">Exportar relatório PDF ↗</button></div>
 <div class="glass-card performance-toolbar">
 <div class="performance-filter-grid"><label><span>Período de análise</span><select id="performancePeriod"><option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option><option value="90">Últimos 90 dias</option><option value="all" selected>Todo o histórico</option></select></label><label><span>Área</span><select id="performanceAreaFilter"><option value="">Todas as áreas</option></select></label><label><span>Matéria</span><select id="performanceSubjectFilter"><option value="">Todas as matérias</option></select></label><label><span>Assunto / subassunto</span><select id="performanceTopicFilter"><option value="">Todos os assuntos</option></select></label></div>
-<p class="fine-print" id="performancePeriodNote">Os indicadores consideram atividades concluídas no período selecionado.</p>
+<p class="fine-print hidden" id="performancePeriodNote"></p>
 <button class="text-button" type="button" data-action="clear-performance-filters">Limpar filtros</button>
 </div>
-<div class="glass-card empty-state" id="performanceEmpty"><span class="empty-symbol large">▥</span><h2>Seus indicadores ainda estão em formação</h2><button class="button secondary" data-page="activity">Montar atividade</button></div>
-<div class="glass-card empty-state hidden" id="performanceNoResults"><span class="empty-symbol large">⌕</span><h2>Nenhum resultado corresponde a estes filtros</h2><p>Altere a área, matéria, assunto ou período para visualizar outros resultados.</p><button class="button secondary" type="button" data-action="clear-performance-filters">Limpar filtros</button></div>
+<div class="glass-card empty-state" id="performanceEmpty"><span class="empty-symbol large">▥</span><h2>Sem dados de desempenho</h2><button class="button secondary" data-page="activity">Montar atividade</button></div>
+<div class="glass-card empty-state hidden" id="performanceNoResults"><span class="empty-symbol large">⌕</span><h2>Sem resultados</h2><button class="button secondary" type="button" data-action="clear-performance-filters">Limpar filtros</button></div>
 <div class="hidden" id="performanceData"><div class="metric-grid" id="performanceMetrics"></div><article class="glass-card confidence-card"><div class="card-heading"><div><div class="eyebrow">SEGURANÇA NAS RESPOSTAS</div><h2>Confiança e precisão</h2></div></div><div class="confidence-stats" id="confidenceStats"></div></article><div class="analysis-grid"><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR ÁREA</div><h2>Domínio por área</h2></div></div><div class="bar-list" id="areaBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR MATÉRIA</div><h2>Precisão por matéria</h2></div></div><div class="bar-list" id="subjectBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">NÍVEL DE DIFICULDADE</div><h2>Precisão por dificuldade</h2></div></div><div class="bar-list" id="difficultyBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Assuntos para retomar</h2></div></div><div class="compact-list" id="weakTopics"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PADRÕES DAS QUESTÕES</div><h2>Categorias associadas aos erros</h2></div></div><div class="compact-list" id="errorPatternList"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">AUTODIAGNÓSTICO</div><h2>Motivos de erro informados</h2></div></div><div class="compact-list" id="errorReasonList"></div></article></div>
 <article class="glass-card chart-card"><div class="card-heading"><div><div class="eyebrow">EVOLUÇÃO</div><h2>Progresso ao longo do tempo</h2></div></div><div id="performanceTrend" class="performance-trend"></div></article>
 <article class="glass-card recommendation-card"><div class="card-heading"><div><div class="eyebrow">PRÓXIMOS PASSOS</div><h2>Recomendações de estudo</h2></div></div><div class="recommendation-list" id="studyRecommendations"></div></article>
@@ -151,7 +151,7 @@
 <section class="page" data-page-id="settings" id="page-settings">
 <div class="page-heading"><div><div class="eyebrow">CONTROLE DO ACERVO</div><h1>Configurações</h1></div></div>
 <div class="settings-grid"><article class="glass-card settings-card"><div class="card-heading"><div><div class="eyebrow">ARMAZENAMENTO LOCAL</div><h2>Diagnóstico</h2></div><span class="heading-symbol">◈</span></div><div class="diagnostic-list" id="storageDiagnostics"></div><button class="button secondary" id="persistStorage" type="button">Solicitar armazenamento persistente</button></article><article class="glass-card settings-card"><div class="card-heading"><div><div class="eyebrow">TRANSFERÊNCIA</div><h2>Backups e pacotes</h2></div><span class="heading-symbol">⇄</span></div><div class="backup-actions"><button class="backup-action" data-action="export-full"><span>⇧</span><b>Backup completo</b></button><button class="backup-action" data-action="export-incremental"><span>↗</span><b>Backup incremental</b></button><button class="backup-action" data-action="export-package"><span>▧</span><b>Exportar pacote único</b></button><label class="backup-action file-backup"><span>⇩</span><b>Restaurar backup</b><input accept=".zip,application/zip" id="restoreFile" type="file"/></label></div></article></div>
-<article class="glass-card settings-card highlight-settings-card"><div class="card-heading"><div><div class="eyebrow">LEITURA E MARCAÇÃO</div><h2>Cores dos grifos por matéria</h2></div><span class="heading-symbol">✎</span></div><p class="fine-print">Cada matéria começa com a cor da sua área do conhecimento. Você pode escolher outra cor sem alterar os grifos de outras matérias.</p><div id="highlightColorSettings" class="highlight-color-settings"></div></article>
+<article class="glass-card settings-card highlight-settings-card"><div class="card-heading"><div><div class="eyebrow">LEITURA E MARCAÇÃO</div><h2>Cores dos grifos por matéria</h2></div><span class="heading-symbol">✎</span></div><div id="highlightColorSettings" class="highlight-color-settings"></div></article>
 <article class="glass-card settings-card"><div class="card-heading"><div><div class="eyebrow">HISTÓRICO</div><h2>Importações e restaurações</h2></div><button class="button secondary" data-action="open-package-history">Abrir histórico completo ↗</button></div><div class="history-list" id="importHistory"></div><div class="empty-inline" id="importHistoryEmpty">Nenhuma importação registrada.</div></article>
 <article class="glass-card settings-card danger-zone"><div class="card-heading"><div><div class="eyebrow">AÇÃO IRREVERSÍVEL</div><h2>Limpar dados deste dispositivo</h2></div></div><button class="button danger" data-action="clear-database">Apagar todos os dados locais</button></article>
 </section>
@@ -174,6 +174,6 @@
 </section>
 </div>
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
-<script src="./js/app.js?v=1.9.0" type="module"></script>
+<script src="./js/app.js?v=1.9.1" type="module"></script>
 </body>
 </html>

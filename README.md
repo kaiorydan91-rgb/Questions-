@@ -1,4 +1,11 @@
-# Grafia Questions — versão 1.9.0
+# Grafia Questions — versão 1.9.1
+
+## Atualização 1.9.1 — interface compacta
+
+- Removidos textos de orientação redundantes e microexplicações da interface. Rótulos de controles, estados, avisos de erro e confirmações importantes foram mantidos.
+- Simplificadas as mensagens de estados vazios, importação de imagens, filtros de tarefas, desempenho e restauração.
+- Removidos filtros de desfoque em superfícies de vidro, animações de entrada de páginas e movimentos de hover em telas sensíveis ao toque para reduzir o custo de renderização.
+- Não houve alteração no schema 2.0.0 nem na estrutura do IndexedDB.
 
 ## Atualização 1.8.9 — Importação automática de imagens nas alternativas
 
