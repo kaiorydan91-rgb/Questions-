@@ -418,6 +418,18 @@ function validateQuestion(question, index, textBaseIds, assetMap, invalidAssetId
   };
   validateBlocks(question.contentBlocks, 'enunciado');
   validateBlocks(question.commandBlocks, 'comando');
+  const blockIds = new Set();
+  const collectBlockIds = blocks => (blocks || []).forEach((block, index) => {
+    blockIds.add((str(block.id) || `block-${index + 1}`).toLowerCase());
+    collectBlockIds(block.children || []);
+    for (const item of block.items || []) collectBlockIds(item.children || []);
+  });
+  collectBlockIds(question.contentBlocks);
+  collectBlockIds(question.commandBlocks);
+  for (const image of question.images || []) {
+    const anchor = String(image.position || '').trim().match(/^(?:before|after)_block:(.+)$/i);
+    if (anchor && !blockIds.has(anchor[1].toLowerCase())) issues.push(`A imagem ${image.assetId} aponta para o bloco \"${anchor[1]}\", que não existe no enunciado/comando desta questão.`);
+  }
   for (const [key, blocks] of Object.entries(question.alternativeContent || {})) {
     if (!Object.prototype.hasOwnProperty.call(question.alternatives || {}, key)) issues.push(`Há conteúdo estruturado associado à alternativa ${key}, mas essa alternativa não existe.`);
     validateBlocks(blocks, `alternativa ${key}`);
