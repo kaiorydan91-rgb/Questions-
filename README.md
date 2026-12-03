@@ -1,4 +1,4 @@
-# Grafia Questions — versão 1.8.9
+# Grafia Questions — versão 1.9.0
 
 ## Atualização 1.8.9 — Importação automática de imagens nas alternativas
 
@@ -284,3 +284,11 @@ A prévia de importação agora reconhece um texto-base compartilhado válido co
 ## v1.8.9 — associação automática de imagens nas alternativas
 
 O importador agora extrai referências de figuras diretamente dos objetos das alternativas (image/imagem/images/imagens, figure/figura, imageFile/imagePath e campos equivalentes), associa blocos visuais estruturados e resolve caminhos do ZIP sem diferenciar maiúsculas e minúsculas. A organização manual continua opcional, apenas para correções pontuais.
+
+
+## Atualização 1.9.0 — imagens em posições específicas
+
+- O editor de imagens da importação agora oferece posições imediatamente antes/depois de cada bloco de enunciado ou comando.
+- Imagens ancoradas não são renderizadas novamente no bloco original nem agrupadas no fim do enunciado.
+- A ordem é preservada também na exportação do pacote; não houve alteração do schema 2.0.0 nem migração destrutiva do banco local.
+- Para inserir uma imagem no meio de um parágrafo, divida o parágrafo em dois blocos e escolha `after_block:<id>` no primeiro bloco.

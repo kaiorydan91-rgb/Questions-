@@ -185,6 +185,20 @@ Os blocos `image`, `diagram` e `chart` apontam para um recurso cadastrado em `im
 
 Para preservar a leitura de cadernos impressos, use um bloco `image` no ponto exato em que a figura aparece no fluxo de leitura. `images[].position` continua sendo aceito para pacotes legados e imagens auxiliares, como imagens de resolução ou comentários.
 
+Para inserir uma imagem entre partes do enunciado sem depender apenas do início/final, use `position` com `before_block:<id>` ou `after_block:<id>`. O `<id>` deve corresponder ao `id` de um bloco de `content` (ou de `command.content`). O editor de importação também oferece essas posições no seletor de cada imagem. Uma imagem ancorada é renderizada exatamente antes/depois do bloco indicado; ela não é repetida na posição antiga do bloco visual. Para posicionar uma figura no meio de um parágrafo, divida o texto em dois blocos `paragraph` com IDs distintos e ancore a imagem entre eles.
+
+```json
+{
+  "content": [
+    { "id": "intro", "type": "paragraph", "text": "Texto que introduz a figura." },
+    { "id": "followup", "type": "paragraph", "text": "Texto que continua após a figura." }
+  ],
+  "images": [
+    { "id": "IMG-001", "file": "imagens/IMG-001.png", "position": "after_block:intro", "alt": "Tabela completa" }
+  ]
+}
+```
+
 Imagens aceitas: PNG, JPEG, WebP, GIF e SVG. O importador verifica o tipo real do arquivo, tamanho e CRC. Não reutilize o mesmo `assetId` para imagens diferentes.
 
 ## Alternativas multimodais

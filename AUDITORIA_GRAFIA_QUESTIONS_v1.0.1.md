@@ -87,3 +87,11 @@ O fluxo de normalização agora coleta referências de imagem declaradas diretam
 - Sintaxe dos módulos JavaScript e integridade estrutural do pacote ZIP.
 
 Os testes foram executados com pacotes sintéticos representativos do schema. Não equivalem a uma validação manual em todos os navegadores/dispositivos. O banco IndexedDB manteve a mesma versão estrutural; somente a identificação da aplicação/cache foi atualizada para 1.8.9.
+
+
+## Revisão 1.9.0 — imagens ancoradas no fluxo do enunciado
+
+- Acrescentadas as posições `before_block:<id>` e `after_block:<id>` para imagens do enunciado/comando.
+- O seletor de imagens da importação lista os blocos existentes e permite posicionar figuras entre eles.
+- O renderizador suprime a referência antiga de um bloco visual quando a imagem foi movida para uma âncora, evitando duplicação.
+- O número estrutural do IndexedDB permaneceu inalterado; atualizada apenas a identificação da aplicação e do cache offline para 1.9.0.
