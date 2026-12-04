@@ -1,4 +1,32 @@
-# Grafia Questions — versão 1.9.1
+# Grafia Questions — versão 1.10.0
+
+## Atualização 1.10.0 — desempenho, correção e atividades integradas
+
+- Reorganizada a correção: o painel aparece imediatamente abaixo das alternativas quando a correção é liberada, reúne comparação entre resposta e gabarito, comentário da alternativa selecionada, resolução geral e diagnóstico opcional do erro. Comentários deixaram de ficar fragmentados entre as alternativas. Respostas incompletas são diferenciadas de questões em branco.
+- Reformulada a área de desempenho: estados vazios separados para ausência de atividades e ausência de resultados nos filtros; aproveitamento nas respostas separado do aproveitamento incluindo questões em branco; contagem de todas as tentativas em atividades concluídas, com quantidade de questões diferentes indicada separadamente.
+- Incluídos indicadores por área, matéria, dificuldade e assunto, evolução semanal, padrões/motivos de erro, histórico com título identificável e recomendações automáticas configuráveis. Dificuldades com poucas respostas são sinalizadas como indícios iniciais. A estimativa inspirada na TRI permanece experimental e depende de parâmetros fornecidos pelas questões.
+- Unificadas as opções de execução dos geradores normal e de pacotes: modo/intervalo de correção, comentários, navegação, cronômetro e pontuação negativa. O gerador de pacotes também permite incluir/excluir questões já resolvidas e escolher estratégia aleatória, equilibrada, por menor aproveitamento ou por revisões pendentes. A seleção continua preservando grupos de texto-base completos.
+- Acrescentada a renomeação de atividades pendentes, salvas, em andamento e concluídas. O título é guardado no registro da atividade e aparece no histórico sem modificar IDs de questões, respostas ou dados do pacote original.
+- Adicionada normalização retrocompatível das configurações e títulos de atividades antigas. A atualização não eleva a versão estrutural do IndexedDB, não apaga respostas e não altera o schema 2.0.0 dos pacotes de questões.
+- Atualizados os arquivos versionados e o cache offline para 1.10.0.
+
+### Compatibilidade e validação
+
+- A migração é aditiva: preserva campos desconhecidos existentes no registro da atividade e completa apenas valores ausentes/inválidos com padrões seguros.
+- Os registros de respostas continuam vinculados ao mesmo `activityId`/`questionId`; renomear altera somente `activities.title`.
+- A estrutura de importação/exportação Grafia 2.0.0 permanece inalterada.
+- Verificadas sintaxe dos módulos JavaScript, referências de arquivos locais, IDs HTML e integridade do ZIP. O teste automatizado em navegador headless não foi concluído neste ambiente; recomenda-se conferir no aparelho a retomada de uma atividade existente, correção por intervalo, criação de tarefa a partir de pacote e histórico após entrega.
+
+
+## Atualização 1.9.2 — correção automática livre por quantidade de respostas
+
+- A modalidade por intervalo não separa mais a atividade em blocos fixos de questões nem exige o botão “Corrigir bloco”.
+- A cada X respostas completas, o sistema corrige automaticamente as X questões que o usuário efetivamente respondeu, independentemente da numeração ou posição delas na atividade.
+- As respostas corrigidas exibem o gabarito e a resolução/comentários disponíveis e ficam bloqueadas para evitar alterações acidentais. Questões ainda não respondidas permanecem abertas.
+- A atividade continua em uma única sequência; textos-base compartilhados e a ordem de navegação são preservados.
+- Ao retomar uma atividade salva, respostas pendentes que já atingiram o limite configurado também são corrigidas automaticamente.
+- A opção continua configurável no gerador de atividades e em tarefas criadas a partir de pacotes.
+- Atualizado o cache offline e a versão registrada no banco local para 1.9.2. O schema 2.0.0 e os dados já armazenados não mudam.
 
 ## Atualização 1.9.1 — interface compacta
 
@@ -54,7 +82,7 @@
 - Em **Configurações → Cores dos grifos por matéria**, cada matéria pode receber uma cor própria da paleta. A opção **A** restaura a cor padrão da área.
 - Selecionar um trecho já grifado remove a marcação daquela seleção. Quando uma seleção atravessa uma marcação maior, o grifo é dividido para retirar somente o trecho selecionado.
 - “Como se sentiu?” usa três opções compactas lado a lado: **Dúvida**, **Chutei** e **Confiante**.
-- A correção de atividades pode acontecer somente no final, após cada questão (com botão **Confirmar resposta**) ou em blocos de N questões (com botão **Corrigir bloco** depois que todas as respostas do bloco forem marcadas).
+- Na implementação 1.8.3, a correção por intervalo era manual e agrupada por posições fixas. A partir da 1.9.2, esse modo funciona por quantidade de respostas concluídas, com correção automática livre.
 - O último bloco pode ter menos questões do que o intervalo escolhido e ainda pode ser corrigido separadamente.
 - Questões corrigidas corretamente recebem destaque verde discreto na navegação. Respostas incorretas e ainda não corrigidas não recebem esse destaque.
 - As configurações de correção são gravadas na atividade/tarefa e preservadas ao sair e retomar.

@@ -12,7 +12,7 @@
 <link href="./manifest.webmanifest" rel="manifest"/>
 <link href="./icons/icon-192.png" rel="icon" sizes="192x192"/>
 <link href="./icons/icon-192.png" rel="apple-touch-icon"/>
-<link href="./css/app.css?v=1.9.1" rel="stylesheet"/>
+<link href="./css/app.css?v=1.10.0" rel="stylesheet"/>
 <title>Grafia Questions</title>
 </head>
 <body>
@@ -108,8 +108,8 @@
 <div class="glass-card builder-card">
 <div class="card-heading"><div><div class="eyebrow">02 / EXPERIÊNCIA</div><h2>Correção</h2></div></div>
 <div class="setting-list">
-<label class="setting-row"><span><b>Momento da correção</b></span><select id="correctionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label>
-<label class="setting-row hidden" id="correctionIntervalRow"><span><b>Questões por bloco</b></span><input class="compact-number" id="correctionInterval" type="number" min="2" max="100" value="5"/></label>
+<label class="setting-row"><span><b>Momento da correção</b></span><select id="correctionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada X questões respondidas (automático)</option></select></label>
+<label class="setting-row hidden" id="correctionIntervalRow"><span><b>Questões por correção</b></span><input class="compact-number" id="correctionInterval" type="number" min="2" max="100" value="5"/></label>
 <label class="setting-row"><span><b>Exibir comentários</b></span><select id="commentMode"><option value="available">Quando disponíveis</option><option value="result">Somente no resultado</option><option value="hidden">Não exibir durante a resolução</option></select></label>
 <label class="setting-row"><span><b>Navegação</b></span><select id="navigationMode"><option value="free">Livre</option><option value="sequential">Sequencial</option></select></label>
 <label class="setting-row"><span><b>Cronômetro</b></span><input class="switch-input" id="timerEnabled" type="checkbox"/></label>
@@ -129,11 +129,11 @@
 <p class="fine-print hidden" id="performancePeriodNote"></p>
 <button class="text-button" type="button" data-action="clear-performance-filters">Limpar filtros</button>
 </div>
-<div class="glass-card empty-state" id="performanceEmpty"><span class="empty-symbol large">▥</span><h2>Sem dados de desempenho</h2><button class="button secondary" data-page="activity">Montar atividade</button></div>
-<div class="glass-card empty-state hidden" id="performanceNoResults"><span class="empty-symbol large">⌕</span><h2>Sem resultados</h2><button class="button secondary" type="button" data-action="clear-performance-filters">Limpar filtros</button></div>
-<div class="hidden" id="performanceData"><div class="metric-grid" id="performanceMetrics"></div><article class="glass-card confidence-card"><div class="card-heading"><div><div class="eyebrow">SEGURANÇA NAS RESPOSTAS</div><h2>Confiança e precisão</h2></div></div><div class="confidence-stats" id="confidenceStats"></div></article><div class="analysis-grid"><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR ÁREA</div><h2>Domínio por área</h2></div></div><div class="bar-list" id="areaBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR MATÉRIA</div><h2>Precisão por matéria</h2></div></div><div class="bar-list" id="subjectBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">NÍVEL DE DIFICULDADE</div><h2>Precisão por dificuldade</h2></div></div><div class="bar-list" id="difficultyBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Assuntos para retomar</h2></div></div><div class="compact-list" id="weakTopics"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PADRÕES DAS QUESTÕES</div><h2>Categorias associadas aos erros</h2></div></div><div class="compact-list" id="errorPatternList"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">AUTODIAGNÓSTICO</div><h2>Motivos de erro informados</h2></div></div><div class="compact-list" id="errorReasonList"></div></article></div>
+<div class="glass-card empty-state" id="performanceEmpty"><span class="empty-symbol large">▥</span><h2>Conclua uma atividade para iniciar seu histórico</h2><p class="fine-print">Respostas de atividades concluídas serão reunidas aqui, inclusive novas tentativas das mesmas questões.</p><button class="button secondary" data-page="activity">Montar atividade</button></div>
+<div class="glass-card empty-state hidden" id="performanceNoResults"><span class="empty-symbol large">⌕</span><h2>Nenhuma atividade corresponde a estes filtros</h2><p class="fine-print">Há atividades concluídas, mas não existem questões correspondentes ao período ou aos filtros selecionados.</p><button class="button secondary" type="button" data-action="clear-performance-filters">Limpar filtros</button></div>
+<div class="hidden" id="performanceData"><div id="performanceOverview"></div><div class="metric-grid" id="performanceMetrics"></div><article class="glass-card confidence-card"><div class="card-heading"><div><div class="eyebrow">SEGURANÇA NAS RESPOSTAS</div><h2>Confiança e precisão</h2></div></div><div class="confidence-stats" id="confidenceStats"></div></article><div class="analysis-grid"><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR ÁREA</div><h2>Domínio por área</h2></div></div><div class="bar-list" id="areaBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR MATÉRIA</div><h2>Precisão por matéria</h2></div></div><div class="bar-list" id="subjectBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">NÍVEL DE DIFICULDADE</div><h2>Precisão por dificuldade</h2></div></div><div class="bar-list" id="difficultyBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Assuntos para retomar</h2></div></div><div class="compact-list" id="weakTopics"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PADRÕES DAS QUESTÕES</div><h2>Categorias associadas aos erros</h2></div></div><div class="compact-list" id="errorPatternList"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">AUTODIAGNÓSTICO</div><h2>Motivos de erro informados</h2></div></div><div class="compact-list" id="errorReasonList"></div></article></div>
 <article class="glass-card chart-card"><div class="card-heading"><div><div class="eyebrow">EVOLUÇÃO</div><h2>Progresso ao longo do tempo</h2></div></div><div id="performanceTrend" class="performance-trend"></div></article>
-<article class="glass-card recommendation-card"><div class="card-heading"><div><div class="eyebrow">PRÓXIMOS PASSOS</div><h2>Recomendações de estudo</h2></div></div><div class="recommendation-list" id="studyRecommendations"></div></article>
+<article class="glass-card recommendation-card"><div class="card-heading"><div><div class="eyebrow">PRÓXIMOS PASSOS</div><h2>Recomendações de estudo</h2></div><button class="text-button" id="togglePerformanceRecommendations" type="button" data-action="toggle-performance-recommendations">Pausar recomendações</button></div><div class="recommendation-list" id="studyRecommendations"></div></article>
 <article class="glass-card chart-card"><div class="card-heading"><div><div class="eyebrow">ATIVIDADES CONCLUÍDAS</div><h2>Histórico de atividades</h2></div></div><div class="history-list" id="activityHistory"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PROFICIÊNCIA EXPERIMENTAL</div><h2>Estimativa inspirada na TRI</h2></div></div><div class="tri-panel" id="triPanel"></div></article></div>
 </section>
 <section class="page" data-page-id="reviews" id="page-reviews">
@@ -174,6 +174,6 @@
 </section>
 </div>
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
-<script src="./js/app.js?v=1.9.1" type="module"></script>
+<script src="./js/app.js?v=1.10.0" type="module"></script>
 </body>
 </html>
