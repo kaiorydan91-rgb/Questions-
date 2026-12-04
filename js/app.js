@@ -1,6 +1,6 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.9.1';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.9.1';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.9.1';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.0';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.0';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.0';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -115,17 +115,37 @@ function readCorrectionConfig(modeId = 'correctionMode', intervalId = 'correctio
     correctionInterval: document.getElementById(intervalId)?.value || 5
   });
 }
-function activityConfigFromBuilder(strategy = 'saved-task') {
+function activityConfigFromControls(prefix = '', strategy = 'saved-task') {
+  const id = suffix => prefix ? `${prefix}${suffix}` : `${suffix[0].toLowerCase()}${suffix.slice(1)}`;
+  const value = (suffix, fallback) => document.getElementById(id(suffix))?.value ?? fallback;
+  const checked = (suffix, fallback = false) => document.getElementById(id(suffix))?.checked ?? fallback;
   return normalizeActivityConfig({
     ...DEFAULT_ACTIVITY_CONFIG,
-    ...readCorrectionConfig(),
-    commentMode: $('#commentMode')?.value || 'available',
-    navigationMode: $('#navigationMode')?.value || 'free',
-    timerEnabled: Boolean($('#timerEnabled')?.checked),
-    timerMinutes: Math.min(600, Math.max(1, Number($('#timerMinutes')?.value) || 90)),
-    negativeScoring: Boolean($('#negativeScoring')?.checked),
+    correctionMode: value('CorrectionMode', 'end'),
+    correctionInterval: value('CorrectionInterval', 5),
+    commentMode: value('CommentMode', 'available'),
+    navigationMode: value('NavigationMode', 'free'),
+    timerEnabled: Boolean(checked('TimerEnabled', false)),
+    timerMinutes: Math.min(600, Math.max(1, Number(value('TimerMinutes', 90)) || 90)),
+    negativeScoring: Boolean(checked('NegativeScoring', false)),
     strategy
   });
+}
+function activityConfigFromBuilder(strategy = 'saved-task') {
+  return activityConfigFromControls('', strategy);
+}
+function renderTaskConfigFields(prefix = 'package', config = {}) {
+  const value = { ...DEFAULT_ACTIVITY_CONFIG, ...config };
+  return `<div class="task-correction-settings task-config-settings">
+    <b>Correção</b>
+    <label class="field-label">Momento da correção<select id="${prefix}CorrectionMode"><option value="end" ${value.correctionMode==='end'?'selected':''}>Somente ao final</option><option value="immediate" ${value.correctionMode==='immediate'?'selected':''}>Após cada questão</option><option value="interval" ${value.correctionMode==='interval'?'selected':''}>A cada X questões respondidas (automático)</option></select></label>
+    <label class="field-label ${value.correctionMode==='interval'?'':'hidden'}" id="${prefix}CorrectionIntervalRow">Questões por correção<input id="${prefix}CorrectionInterval" type="number" min="2" max="100" value="${Math.min(100,Math.max(2,Number(value.correctionInterval)||5))}"/></label>
+    <label class="field-label">Exibir comentários<select id="${prefix}CommentMode"><option value="available" ${value.commentMode==='available'?'selected':''}>Quando disponíveis</option><option value="result" ${value.commentMode==='result'?'selected':''}>Somente no resultado</option><option value="hidden" ${value.commentMode==='hidden'?'selected':''}>Não exibir durante a resolução</option></select></label>
+    <label class="field-label">Navegação<select id="${prefix}NavigationMode"><option value="free" ${value.navigationMode==='free'?'selected':''}>Livre</option><option value="sequential" ${value.navigationMode==='sequential'?'selected':''}>Sequencial</option></select></label>
+    <label class="check-row"><input id="${prefix}TimerEnabled" type="checkbox" ${value.timerEnabled?'checked':''}/><span><b>Ativar cronômetro</b></span></label>
+    <label class="field-label" id="${prefix}TimerDurationRow" style="opacity:${value.timerEnabled?'1':'.55'}">Tempo disponível (minutos)<input id="${prefix}TimerMinutes" type="number" min="1" max="600" value="${Math.min(600,Math.max(1,Number(value.timerMinutes)||90))}" ${value.timerEnabled?'':'disabled'}/></label>
+    <label class="check-row"><input id="${prefix}NegativeScoring" type="checkbox" ${value.negativeScoring?'checked':''}/><span><b>Aplicar pontuação negativa</b></span></label>
+  </div>`;
 }
 function getHighlightColorMap() {
   return state.data.settings?.find(item => item.key === 'highlightColors')?.value || {};
@@ -148,7 +168,7 @@ function answerIsLocked(answer, config) {
 }
 const state = {
   db: null, data: {}, page: 'home', importDraft: null, currentActivity: null,
-  activityAnswers: new Map(), activityTimer: null, activityStart: null,
+  activityAnswers: new Map(), activityTimer: null, activityStart: null, intervalCorrectionPromise: null,
   reviewFilter: 'due', assetUrls: new Map(), restoreDraft: null, restoreConflicts: [], restoreChoices: {}, bankPage: 1, pendingBackup: null, finishingActivityId: null,
   bankTab: 'questions', performancePeriod: 'all', performanceArea: '', performanceSubject: '', performanceTopic: '', importTaskDraft: null, selectedPackageKeys: new Set(),
   activityFilters: { areas: [], subjects: [], topics: [] },
@@ -686,7 +706,7 @@ function renderSavedActivities() {
     const percentage = total ? Math.round(started / total * 100) : 0;
     const lastSaved = activity.pausedAt || activity.updatedAt || activity.createdAt;
     const progressLabel = `${answered} respondidas${partial ? ` · ${partial} parciais` : ''} · ${Math.max(0, total - started)} restantes`;
-    return `<article class="saved-activity-item"><div class="saved-activity-main"><div class="saved-activity-heading"><b>${escapeHTML(activity.title || 'Atividade sem título')}</b><span class="saved-activity-status">Salva</span></div><div class="saved-activity-meta"><span>${progressLabel} (${total} questões)</span><span>Salva em ${formatDate(lastSaved, true)}</span></div><div class="saved-activity-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percentage}"><i style="width:${percentage}%"></i></div></div><div class="saved-activity-actions"><button class="button small primary" data-action="resume-activity" data-id="${safeAttr(activity.id)}">Continuar</button><button class="button small secondary" data-action="delete-saved-activity" data-id="${safeAttr(activity.id)}">Excluir</button></div></article>`;
+    return `<article class="saved-activity-item"><div class="saved-activity-main"><div class="saved-activity-heading"><b>${escapeHTML(activity.title || 'Atividade sem título')}</b><button class="icon-action activity-rename-button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button><span class="saved-activity-status">Salva</span></div><div class="saved-activity-meta"><span>${progressLabel} (${total} questões)</span><span>Salva em ${formatDate(lastSaved, true)}</span></div><div class="saved-activity-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percentage}"><i style="width:${percentage}%"></i></div></div><div class="saved-activity-actions"><button class="button small primary" data-action="resume-activity" data-id="${safeAttr(activity.id)}">Continuar</button><button class="button small secondary" data-action="delete-saved-activity" data-id="${safeAttr(activity.id)}">Excluir</button></div></article>`;
   }).join('');
 }
 
@@ -845,8 +865,9 @@ async function makeActivity() {
     questionIds: selected.map(q => q.id), status: 'running', createdAt: nowISO(), startedAt: nowISO(), activeSince: nowISO(), elapsedSecs: 0,
     config: {
       ...activityConfigFromBuilder(strategy),
-      filters: { areas: [...state.activityFilters.areas], subjects: [...state.activityFilters.subjects], topics: [...state.activityFilters.topics], difficulty: $('#activityDifficulty').value }
-    }
+      filters: { areas: [...state.activityFilters.areas], subjects: [...state.activityFilters.subjects], topics: [...state.activityFilters.topics], difficulty: $('#activityDifficulty').value },
+      includeSolved: Boolean($('#includeSolved')?.checked)
+    }, schemaVersion: 1
   };
   await putRecord(state.db, 'activities', activity);
   state.data.activities = [...state.data.activities.filter(item => item.id !== activity.id), activity];
@@ -1213,27 +1234,42 @@ function renderResponseOptions(question, current = '', answerRecord = {}, config
   return `<div class="answer-options" id="options-q-${safeAttr(question.id)}">${Object.entries(question.alternatives || {}).map(([key,value]) => {
     const selected = selectedKey === key.toUpperCase();
     const isDimmed = dimmed.has(key) || dimmed.has(String(key).toUpperCase());
-    const specificComment = selected && canShowComment && isComplete ? getAlternativeExplanationText(question, key) : '';
-    const specificImages = selected && canShowComment && isComplete ? renderAlternativeExplanationImages(question, key) : '';
-    const hasSpecificComment = Boolean(specificComment || specificImages);
-    return `<div class="answer-option-row"><label class="answer-option ${isDimmed ? 'dimmed' : ''}" data-hold-option="${safeAttr(key)}" data-question-option="${safeAttr(question.id)}" aria-label="Alternativa ${escapeHTML(key)}"><input type="radio" name="answer-${safeAttr(question.id)}" value="${safeAttr(key)}" ${selected ? 'checked' : ''} ${disabled}><span class="option-content"><b>${escapeHTML(key)})</b> ${renderOptionContent(question,key,value)}</span></label>${hasSpecificComment ? `<div class="alternative-comment ${isCorrect ? 'correct' : 'wrong'}"><b>${isCorrect ? 'Comentário da alternativa marcada' : `Por que a alternativa ${escapeHTML(key)} está incorreta`}</b>${specificComment ? `<p>${richText(specificComment)}</p>` : ''}${specificImages}</div>` : ''}</div>`;
+    return `<div class="answer-option-row"><label class="answer-option ${isDimmed ? 'dimmed' : ''}" data-hold-option="${safeAttr(key)}" data-question-option="${safeAttr(question.id)}" aria-label="Alternativa ${escapeHTML(key)}"><input type="radio" name="answer-${safeAttr(question.id)}" value="${safeAttr(key)}" ${selected ? 'checked' : ''} ${disabled}><span class="option-content"><b>${escapeHTML(key)})</b> ${renderOptionContent(question,key,value)}</span></label></div>`;
   }).join('')}</div>`;
 }
 
 function renderQuestionFeedback(question, answer, config, final = false) {
-  if (!answer?.response || !responseIsComplete(question, answer.response)) return '';
+  if (!answer) return '';
+  const complete = responseIsComplete(question, answer.response);
   const reveal = answerCorrectionReleased(answer, config, final);
-  const showComment = final ? config.commentMode !== 'hidden' : reveal && config.commentMode === 'available';
+  if (!reveal) return '';
+  const correct = complete && responseIsCorrect(question, answer.response);
+  const expected = getExpectedAnswer(question);
+  const expectedLabel = question.type === 'multiple_choice' ? `${expected}) ${getAlternativeAnswerLabel(question, expected)}` : String(expected || '');
+  const selected = String(answer.response || '').trim().toUpperCase();
+  const userLabel = complete
+    ? (question.type === 'multiple_choice' ? `${selected}) ${getAlternativeAnswerLabel(question, selected)}` : selected)
+    : (answer.response ? `Resposta parcial: ${String(answer.response)}` : 'Não respondeu');
+  const showComment = final ? config?.commentMode !== 'hidden' : config?.commentMode === 'available';
+  const selectedComment = showComment && complete && question.type === 'multiple_choice' ? getAlternativeExplanationText(question, selected) : '';
+  const selectedImages = showComment && complete && question.type === 'multiple_choice' ? renderAlternativeExplanationImages(question, selected) : '';
   const explanationImages = showComment ? renderExplanationImages(question) : '';
   const hasExplanation = Boolean(showComment && (question.explanation || explanationImages));
-  if (!reveal && !hasExplanation) return '';
-  const correct = responseIsCorrect(question, answer.response);
-  const expected = getExpectedAnswer(question);
-  const answerLabel = question.type === 'multiple_choice' ? `${expected}) ${getAlternativeAnswerLabel(question, expected)}` : expected;
-  const kind = correct ? 'correct' : 'wrong';
-  const explanation = showComment ? `${question.explanation ? `<p>${richText(question.explanation)}</p>` : ''}${explanationImages}` : '';
-  if (!reveal && !explanation) return '';
-  return `<div class="answer-feedback ${reveal ? kind : 'neutral'}">${reveal ? `<b>${correct ? 'Resposta correta' : 'Resposta incorreta'}</b> · Gabarito: ${escapeHTML(answerLabel)}` : '<b>Comentário disponível</b>'}${explanation}</div>`;
+  const hasPartialResponse = !complete && String(answer.response || '').trim() !== '';
+  const resultLabel = !complete ? (hasPartialResponse ? 'Resposta incompleta' : 'Em branco') : (correct ? 'Resposta correta' : 'Resposta incorreta');
+  const stateClass = !complete ? (hasPartialResponse ? 'partial' : 'blank') : (correct ? 'correct' : 'wrong');
+  const reasonControl = final && complete && !correct
+    ? `<label class="feedback-error-reason"><span>O que melhor explica esse erro?</span><select data-error-reason data-answer-id="${safeAttr(answer.id)}"><option value="">Registrar motivo (opcional)</option><option value="content" ${answer.errorReason==='content'?'selected':''}>Falta de conteúdo</option><option value="interpretation" ${answer.errorReason==='interpretation'?'selected':''}>Interpretação do enunciado</option><option value="calculation" ${answer.errorReason==='calculation'?'selected':''}>Erro de cálculo</option><option value="confusion" ${answer.errorReason==='confusion'?'selected':''}>Confusão conceitual</option><option value="time" ${answer.errorReason==='time'?'selected':''}>Gestão do tempo</option><option value="insecurity" ${answer.errorReason==='insecurity'?'selected':''}>Insegurança na escolha</option><option value="other" ${answer.errorReason==='other'?'selected':''}>Outro motivo</option></select></label>` : '';
+  return `<section class="answer-feedback-panel ${stateClass}" aria-live="polite">
+    <div class="feedback-panel-heading"><div><span class="feedback-eyebrow">CORREÇÃO</span><h3>${resultLabel}</h3></div><span class="feedback-status-mark" aria-hidden="true">${!complete ? '—' : (correct ? '✓' : '×')}</span></div>
+    <div class="feedback-answer-comparison">
+      <div class="feedback-answer-box user-answer"><span>SUA RESPOSTA</span><b>${escapeHTML(userLabel)}</b></div>
+      <div class="feedback-answer-box expected-answer"><span>GABARITO</span><b>${escapeHTML(expectedLabel || 'Não informado')}</b></div>
+    </div>
+    ${showComment && (selectedComment || selectedImages) ? `<div class="feedback-section feedback-selected-comment"><h4>${correct ? 'Comentário da alternativa marcada' : `Por que a alternativa ${escapeHTML(selected)} está incorreta`}</h4>${selectedComment ? `<p>${richText(selectedComment)}</p>` : ''}${selectedImages}</div>` : ''}
+    ${hasExplanation ? `<div class="feedback-section feedback-full-explanation"><h4>Resolução comentada</h4>${question.explanation ? `<div class="feedback-explanation-copy">${richText(question.explanation)}</div>` : ''}${explanationImages}</div>` : ''}
+    ${reasonControl}
+  </section>`;
 }
 
 function navigationResponseLabel(question, response) {
@@ -1330,31 +1366,6 @@ function renderConfidenceControl(questionId, answer = {}) {
   const disabled = answer.correctionReleased ? 'disabled' : '';
   return `<div class="confidence-control" id="confidence-control-${safeAttr(questionId)}"><span>Como se sentiu?</span><div class="confidence-options" role="group" aria-label="Como se sentiu ao responder?">${choices.map(([value,label,full]) => `<button type="button" class="confidence-choice ${selected === value ? 'selected' : ''}" data-confidence-choice="${value}" data-confidence-question="${safeAttr(questionId)}" aria-pressed="${selected === value}" title="${full}" ${disabled}>${label}</button>`).join('')}</div></div>`;
 }
-function renderBatchCorrectionPanel(batchIndex, ids, config) {
-  const questions = ids.map(questionById).filter(Boolean);
-  const answers = questions.map(question => state.activityAnswers.get(question.id) || {});
-  const released = answers.filter(answer => answer.correctionReleased).length;
-  const complete = answers.filter((answer, index) => responseIsComplete(questions[index], answer.response)).length;
-  const allReleased = questions.length > 0 && released === questions.length;
-  const ready = questions.length > 0 && complete === questions.length && !allReleased;
-  const first = batchIndex * config.correctionInterval + 1;
-  const last = first + questions.length - 1;
-  const correct = answers.filter(answer => answer.correctionReleased && answer.isCorrect === true).length;
-  const title = questions.length === 1 ? `Questão ${first}` : `Questões ${first}–${last}`;
-  const status = allReleased ? `Bloco corrigido · ${correct}/${questions.length} acertos` : `${complete}/${questions.length} respostas marcadas`;
-  return `<section class="batch-correction-panel ${allReleased ? 'completed' : ''}" data-batch-panel="${batchIndex}"><div><b>${escapeHTML(title)}</b><small>${status}</small></div>${allReleased ? '<span class="batch-done-mark">✓</span>' : `<button type="button" class="button primary small" data-action="correct-batch" data-batch-index="${batchIndex}" ${ready ? '' : 'disabled'}>Corrigir bloco</button>`}</section>`;
-}
-function refreshBatchCorrectionPanels() {
-  const activity = state.currentActivity;
-  const config = normalizeActivityConfig(activity?.config || {});
-  if (!activity || config.correctionMode !== 'interval') return;
-  const interval = config.correctionInterval;
-  $$('.batch-correction-panel[data-batch-panel]').forEach(panel => {
-    const index = Number(panel.dataset.batchPanel);
-    const ids = activity.questionIds.slice(index * interval, (index + 1) * interval);
-    panel.outerHTML = renderBatchCorrectionPanel(index, ids, config);
-  });
-}
 function renderQuestionAnswerActions(q, answer, config) {
   const complete = responseIsComplete(q, answer?.response);
   const confirmed = Boolean(answer?.correctionReleased);
@@ -1375,13 +1386,14 @@ function renderActivityQuestionCard(q, index, options = {}) {
   const returnToBase = textBase && !showBase ? `<button type="button" class="base-return" data-jump-textbase="${safeAttr(baseId)}">↩ Voltar ao texto-base</button>` : '';
   const questionHead = `<div class="exam-q-head"><b>Questão ${index + 1}</b><div class="question-meta"><span class="tag peach">${escapeHTML(questionSubject(q) || questionArea(q))}</span><span class="tag">${hasExplanationContent(q) ? 'Comentada' : 'Gabarito'}</span><button class="icon-action ${answer?.markedForReview ? 'active' : ''}" data-action="mark-review" data-id="${safeAttr(q.id)}" title="Marcar para revisar">⚑</button></div></div>`;
   const leadHtml = showBase ? `${baseHtml}${questionHead}` : `${questionHead}${returnToBase}`;
-  return `<article class="glass-card exam-question ${showBase ? 'exam-question-base' : ''}" data-question-card="${safeAttr(q.id)}" id="exam-q-${safeAttr(q.id)}">${leadHtml}${renderQuestionComposition(q)}${renderResponseOptions(q, answer?.response || '', answer, config)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}<div class="question-tools">${renderConfidenceControl(q.id, answer || {})}<div class="question-answer-actions" id="question-answer-actions-${safeAttr(q.id)}">${renderQuestionAnswerActions(q, answer, config)}</div></div><div id="feedback-${safeAttr(q.id)}">${renderQuestionFeedback(q, answer, config)}</div></article>`;
+  return `<article class="glass-card exam-question ${showBase ? 'exam-question-base' : ''}" data-question-card="${safeAttr(q.id)}" id="exam-q-${safeAttr(q.id)}">${leadHtml}${renderQuestionComposition(q)}${renderResponseOptions(q, answer?.response || '', answer, config)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}<div id="feedback-${safeAttr(q.id)}">${renderQuestionFeedback(q, answer, config)}</div><div class="question-tools">${renderConfidenceControl(q.id, answer || {})}<div class="question-answer-actions" id="question-answer-actions-${safeAttr(q.id)}">${renderQuestionAnswerActions(q, answer, config)}</div></div></article>`;
 }
 
 async function renderSession() {
   if (!state.currentActivity) return;
   let activity = state.currentActivity;
   await loadActivityAnswers(activity.id);
+  await autoCorrectIntervalAnswers({ silent: true });
   const normalizedIds = orderQuestionIdsWithTextBaseGroups(activity.questionIds, state.data.questions);
   if (JSON.stringify(normalizedIds) !== JSON.stringify(activity.questionIds || [])) {
     activity = { ...activity, questionIds: normalizedIds, updatedAt: nowISO() };
@@ -1395,28 +1407,12 @@ async function renderSession() {
   const questionIndex = new Map(displayQuestions.map((q,index)=>[q.id,index]));
   const config = normalizeActivityConfig(activity.config || {});
   const answered = displayQuestions.filter(q => answerCount(q.id)).length;
-  const detailsById = new Map();
-  units.forEach(unit => unit.questions.forEach((question, localIndex) => detailsById.set(question.id, { unit, localIndex })));
-  let cardsHtml = '';
-  if (config.correctionMode === 'interval') {
-    const interval = config.correctionInterval;
-    for (let start = 0; start < displayQuestions.length; start += interval) {
-      const chunk = displayQuestions.slice(start, start + interval);
-      cardsHtml += chunk.map(q => {
-        const detail = detailsById.get(q.id);
-        const base = detail?.unit.textBaseId ? textBaseById(detail.unit.textBaseId) : null;
-        return renderActivityQuestionCard(q, questionIndex.get(q.id) ?? 0, { textBase: base, baseQuestions: detail?.unit.questions || [q], showBase: Boolean(base && detail?.localIndex === 0) });
-      }).join('');
-      cardsHtml += renderBatchCorrectionPanel(Math.floor(start / interval), chunk.map(q => q.id), config);
-    }
-  } else {
-    cardsHtml = units.map(unit => unit.questions.map((q,localIndex) => {
-      const index = questionIndex.get(q.id) ?? 0;
-      const base = unit.textBaseId ? textBaseById(unit.textBaseId) : null;
-      return renderActivityQuestionCard(q, index, { textBase: base, baseQuestions: unit.questions, showBase: Boolean(base && localIndex === 0) });
-    }).join('')).join('');
-  }
-  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="exam-title">${escapeHTML(activity.title)}</div><div class="exam-meta">${displayQuestions.length} questões · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><h3>Navegação</h3><div class="exam-number-grid" id="examNumberGrid">${displayQuestions.map((q,index) => { const answer = state.activityAnswers.get(q.id); const navAnswer = navigationResponseLabel(q, answer?.response); return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`; }).join('')}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
+  const cardsHtml = units.map(unit => unit.questions.map((q,localIndex) => {
+    const index = questionIndex.get(q.id) ?? 0;
+    const base = unit.textBaseId ? textBaseById(unit.textBaseId) : null;
+    return renderActivityQuestionCard(q, index, { textBase: base, baseQuestions: unit.questions, showBase: Boolean(base && localIndex === 0) });
+  }).join('')).join('');
+  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><h3>Navegação</h3><div class="exam-number-grid" id="examNumberGrid">${displayQuestions.map((q,index) => { const answer = state.activityAnswers.get(q.id); const navAnswer = navigationResponseLabel(q, answer?.response); return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`; }).join('')}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
   $('#activitySession').innerHTML = html;
   $('.activity-layout').classList.add('hidden');
@@ -1442,7 +1438,6 @@ async function saveQuestionResponse(questionId) {
     return;
   }
   const response = getResponseFromQuestion(questionId, question);
-  const complete = responseIsComplete(question, response);
   const record = {
     ...previous, id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id,
     questionId, response, confidence: previous.confidence || 'unsure', markedForReview: previous.markedForReview || false,
@@ -1457,7 +1452,7 @@ async function saveQuestionResponse(questionId) {
   const progress = $('#examProgressBar');
   if (progress) progress.style.width = `${count / state.currentActivity.questionIds.length * 100}%`;
   updateNavigationAnswer(questionId);
-  refreshBatchCorrectionPanels();
+  await autoCorrectIntervalAnswers();
 }
 function refreshQuestionAnswerUI(questionId) {
   const question = questionById(questionId);
@@ -1486,30 +1481,61 @@ async function confirmQuestionAnswer(questionId) {
   refreshQuestionAnswerUI(questionId);
   toast(updated.isCorrect ? 'Resposta correta.' : 'Resposta registrada. Confira o gabarito.');
 }
-async function correctActivityBatch(batchIndex) {
+async function autoCorrectIntervalAnswers({ silent = false } = {}) {
   const activity = state.currentActivity;
-  if (!activity || activity.status !== 'running') return;
+  if (!activity || activity.status !== 'running') return 0;
   const config = normalizeActivityConfig(activity.config || {});
-  if (config.correctionMode !== 'interval') return;
-  const start = Number(batchIndex) * config.correctionInterval;
-  const ids = activity.questionIds.slice(start, start + config.correctionInterval);
-  const questions = ids.map(questionById).filter(Boolean);
-  const answers = questions.map(question => state.activityAnswers.get(question.id));
-  if (!questions.length || answers.some((answer, index) => !answer || !responseIsComplete(questions[index], answer.response))) {
-    return toast('Complete todas as respostas deste bloco antes de corrigir.');
+  if (config.correctionMode !== 'interval') return 0;
+
+  // Serialize threshold checks so two quick answer saves cannot release the same response twice.
+  if (state.intervalCorrectionPromise) {
+    await state.intervalCorrectionPromise;
+    return autoCorrectIntervalAnswers({ silent });
   }
-  if (answers.every(answer => answer.correctionReleased)) return;
-  const stamp = nowISO();
-  const updates = questions.map((question, index) => ({
-    ...answers[index], correctionReleased: true, confirmedAt: stamp, answeredAt: stamp,
-    isCorrect: responseIsCorrect(question, answers[index].response), updatedAt: stamp
-  }));
-  await writeBatch(state.db, { answers: updates });
-  updates.forEach(update => syncAnswerCache(update));
-  updates.forEach(update => refreshQuestionAnswerUI(update.questionId));
-  refreshBatchCorrectionPanels();
-  const correct = updates.filter(update => update.isCorrect).length;
-  toast(`Bloco corrigido: ${correct} de ${updates.length} acertos.`);
+
+  const runCorrection = async () => {
+    const interval = config.correctionInterval;
+    let totalReleased = 0;
+    let totalCorrect = 0;
+
+    while (true) {
+      const pending = activity.questionIds
+        .map(id => questionById(id))
+        .filter(Boolean)
+        .map(question => ({ question, answer: state.activityAnswers.get(question.id) }))
+        .filter(({ question, answer }) => answer && !answer.correctionReleased && responseIsComplete(question, answer.response));
+
+      if (pending.length < interval) break;
+
+      // Each set is formed only from responses actually completed, never from fixed question numbers.
+      const selected = pending.slice(0, interval);
+      const stamp = nowISO();
+      const updates = selected.map(({ question, answer }) => ({
+        ...answer,
+        correctionReleased: true,
+        confirmedAt: stamp,
+        answeredAt: stamp,
+        isCorrect: responseIsCorrect(question, answer.response),
+        updatedAt: stamp
+      }));
+
+      await writeBatch(state.db, { answers: updates });
+      updates.forEach(update => syncAnswerCache(update));
+      updates.forEach(update => refreshQuestionAnswerUI(update.questionId));
+      totalReleased += updates.length;
+      totalCorrect += updates.filter(update => update.isCorrect).length;
+    }
+
+    if (totalReleased && !silent) toast(`Correção automática: ${totalCorrect}/${totalReleased} acertos.`);
+    return totalReleased;
+  };
+
+  state.intervalCorrectionPromise = runCorrection();
+  try {
+    return await state.intervalCorrectionPromise;
+  } finally {
+    state.intervalCorrectionPromise = null;
+  }
 }
 async function setConfidence(questionId, confidence) {
   if (!state.currentActivity) return;
@@ -1644,25 +1670,23 @@ async function renderResult(activity) {
     return [...map.entries()].sort((a,b)=>b[1].total-a[1].total || a[0].localeCompare(b[0],'pt-BR')).map(([name,item]) => `<div class="result-breakdown-row"><span><b>${escapeHTML(name)}</b><small>${item.correct}/${item.answered} acertos · ${item.blank} em branco · ${item.total} questões</small></span><strong>${item.answered ? `${Math.round(item.correct/item.answered*100)}%` : '—'}</strong></div>`).join('');
   };
   const resultBreakdown = `<section class="glass-card result-breakdown"><div class="eyebrow">DIAGNÓSTICO DA ATIVIDADE</div><div class="result-breakdown-grid"><div><h3>Por matéria</h3>${renderResultBreakdown(question=>questionSubject(question)||questionArea(question))}</div><div><h3>Por dificuldade</h3>${renderResultBreakdown(question=>question.difficulty||'Sem nível')}</div></div></section>`;
+  const resultConfig = normalizeActivityConfig({ ...(activity.config || {}), correctionMode: 'end' });
   const renderedResultTextBases = new Set();
-  $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="exam-title">${escapeHTML(activity.title)}</div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div><button class="button secondary" data-action="new-activity">Nova atividade</button></div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos de ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</strong><span>pontuação líquida</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div><div class="result-tri-row"><div><b>${result.triEstimate ? `θ ${result.triEstimate.theta.toFixed(2).replace('.',',')}` : 'θ indisponível'}</b></div><div><b>${result.difficultyConsistency ? `${result.difficultyConsistency.percentage}%` : '—'}</b></div></div></article>${resultBreakdown}<div class="eyebrow">REVISÃO DAS RESPOSTAS</div><div style="height:10px"></div><div>${questions.map((q,index) => {
-    const answer = state.activityAnswers.get(q.id) || {};
-    const correctAnswer = getExpectedAnswer(q);
-    const complete = responseIsComplete(q, answer.response);
-    const status = complete ? (responseIsCorrect(q, answer.response) ? 'Correta' : 'Incorreta') : 'Em branco';
-    const userValue = complete ? escapeHTML(answer.response) : (answer.response ? `Parcial (${escapeHTML(answer.response)}) — não contabilizada` : 'Sem resposta');
-    const rightLabel = q.type === 'multiple_choice' ? `${correctAnswer}) ${q.alternatives?.[correctAnswer] || ''}` : correctAnswer;
-    const selectedKey = String(answer.response || '').trim().toUpperCase();
-    const selectedAlternativeExplanation = q.type === 'multiple_choice' ? getAlternativeExplanationText(q, selectedKey) : '';
-    const selectedAlternativeImages = q.type === 'multiple_choice' ? renderAlternativeExplanationImages(q, selectedKey) : '';
-    const generalExplanationImages = renderExplanationImages(q);
+  $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div><button class="button secondary" data-action="new-activity">Nova atividade</button></div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos em ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.correct ?? 0}</strong><span>acertos</span></div><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div>${activity.config?.negativeScoring ? `<div class="result-score-note">Pontuação líquida: ${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</div>` : ''}</article>${resultBreakdown}<div class="result-review-heading"><div class="eyebrow">REVISÃO DAS RESPOSTAS</div><h2>Questões e correções</h2></div><div>${questions.map((q,index) => {
+    const answer = state.activityAnswers.get(q.id) || { id: `${activity.id}::${q.id}`, response: '', correctionReleased: true };
     const textBase = textBaseById(q.textBaseId);
     const showTextBase = Boolean(textBase && !renderedResultTextBases.has(q.textBaseId));
     if (showTextBase) renderedResultTextBases.add(q.textBaseId);
-    return `<article class="result-question">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questions.filter(item => item.textBaseId === q.textBaseId))}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(questionSubject(q) || questionArea(q) || '')}</span><span class="tag ${status === 'Correta' ? 'peach' : ''}">${status}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement">${renderQuestionComposition(q)}</div><p>Sua resposta: <b>${userValue}</b> · Gabarito: <b>${escapeHTML(rightLabel)}</b></p>${selectedAlternativeExplanation || selectedAlternativeImages ? `<div class="alternative-comment ${complete && responseIsCorrect(q, answer.response) ? 'correct' : 'wrong'}"><b>Comentário da alternativa selecionada (${escapeHTML(selectedKey)})</b>${selectedAlternativeExplanation ? `<p>${richText(selectedAlternativeExplanation)}</p>` : ''}${selectedAlternativeImages}</div>` : ''}${q.explanation || generalExplanationImages ? `<div class="full-explanation"><b>Resolução completa</b>${q.explanation ? `<p>${richText(q.explanation)}</p>` : ''}${generalExplanationImages}</div>` : ''}${complete && !responseIsCorrect(q,answer.response) ? `<label class="error-reason-inline"><span>O que melhor explica esse erro?</span><select data-error-reason data-answer-id="${safeAttr(answer.id)}"><option value="">Selecione o motivo</option><option value="content" ${answer.errorReason==='content'?'selected':''}>Falta de conteúdo</option><option value="interpretation" ${answer.errorReason==='interpretation'?'selected':''}>Interpretação do enunciado</option><option value="calculation" ${answer.errorReason==='calculation'?'selected':''}>Erro de cálculo</option><option value="confusion" ${answer.errorReason==='confusion'?'selected':''}>Confusão conceitual</option><option value="time" ${answer.errorReason==='time'?'selected':''}>Gestão do tempo</option><option value="insecurity" ${answer.errorReason==='insecurity'?'selected':''}>Insegurança na escolha</option><option value="other" ${answer.errorReason==='other'?'selected':''}>Outro motivo</option></select></label>` : ''}<button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
+    const finalAnswer = { ...answer, correctionReleased: true, isCorrect: responseIsComplete(q, answer.response) ? responseIsCorrect(q, answer.response) : null };
+    const readonlyConfig = { ...resultConfig, correctionMode: 'immediate' };
+    return `<article class="result-question" data-result-question="${safeAttr(q.id)}">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questions.filter(item => item.textBaseId === q.textBaseId))}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(questionSubject(q) || questionArea(q) || '')}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement" data-result-statement-for="${safeAttr(q.id)}">${renderQuestionComposition(q)}</div>${renderResponseOptions(q, answer.response || '', finalAnswer, readonlyConfig, true)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}${renderQuestionFeedback(q, finalAnswer, resultConfig, true)}<button class="text-button result-open-question" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
   }).join('')}</div><div class="exam-bottom"><button class="button secondary" data-page="performance">Ver desempenho</button><button class="button primary" data-action="new-activity">Voltar ao gerador</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
-  $('.activity-layout').classList.add('hidden'); $('#pendingTaskSection')?.classList.add('hidden'); $('#savedActivitiesSection')?.classList.add('hidden'); $('#activityNoQuestions').classList.add('hidden'); $('#activitySession').classList.remove('hidden');
+  $('.activity-layout').classList.add('hidden');
+  $('#pendingTaskSection')?.classList.add('hidden');
+  $('#savedActivitiesSection')?.classList.add('hidden');
+  $('#activityNoQuestions').classList.add('hidden');
+  $('#activitySession').classList.remove('hidden');
   await hydrateAssetImages($('#activitySession'));
   for (const question of questions) {
     const marks = state.activityAnswers.get(question.id)?.highlights || [];
@@ -1682,16 +1706,16 @@ async function computeQuestionAccuracy() {
   return map;
 }
 function renderPerformance() {
-  const allCompleted = state.data.activities.filter(activity => activity.status === 'completed').sort((a,b) => Date.parse(a.endedAt || a.createdAt) - Date.parse(b.endedAt || b.createdAt));
+  const allCompleted = (state.data.activities || []).filter(activity => activity.status === 'completed')
+    .sort((a,b) => Date.parse(a.endedAt || a.createdAt) - Date.parse(b.endedAt || b.createdAt));
   const period = state.performancePeriod || 'all';
   const cutoff = period === 'all' ? 0 : Date.now() - Number(period) * 86400000;
   const completedActivities = allCompleted.filter(activity => Date.parse(activity.endedAt || activity.createdAt) >= cutoff);
-
   const uniqueSorted = values => [...new Set(values.filter(Boolean))].sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
   const filterOptions = [
-    { id: 'performanceAreaFilter', stateKey: 'performanceArea', values: uniqueSorted(state.data.questions.map(questionArea)), placeholder: 'Todas as áreas' },
-    { id: 'performanceSubjectFilter', stateKey: 'performanceSubject', values: uniqueSorted(state.data.questions.map(questionSubject)), placeholder: 'Todas as matérias' },
-    { id: 'performanceTopicFilter', stateKey: 'performanceTopic', values: uniqueSorted(state.data.questions.flatMap(question => topicValues(question))), placeholder: 'Todos os assuntos' }
+    { id: 'performanceAreaFilter', stateKey: 'performanceArea', values: uniqueSorted((state.data.questions || []).map(questionArea)), placeholder: 'Todas as áreas' },
+    { id: 'performanceSubjectFilter', stateKey: 'performanceSubject', values: uniqueSorted((state.data.questions || []).map(questionSubject)), placeholder: 'Todas as matérias' },
+    { id: 'performanceTopicFilter', stateKey: 'performanceTopic', values: uniqueSorted((state.data.questions || []).flatMap(question => topicValues(question))), placeholder: 'Todos os assuntos' }
   ];
   for (const item of filterOptions) {
     const select = $(`#${item.id}`);
@@ -1705,7 +1729,7 @@ function renderPerformance() {
   const matchesQuestion = question => Boolean(question) && (!filters.area || questionArea(question) === filters.area) && (!filters.subject || questionSubject(question) === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
   const buildActivityData = activities => activities.map(activity => ({ activity, records: activityPerformanceRecords(activity).filter(record => matchesQuestion(record.question)) })).filter(item => item.records.length);
   const activityData = buildActivityData(completedActivities);
-  const allRecords = activityData.flatMap(item => item.records);
+  const allRecords = activityData.flatMap(item => item.records); // Each completed activity is a separate attempt, including repeats.
   const answeredRecords = allRecords.filter(record => record.hasResponse);
   const unanswered = Math.max(0, allRecords.length - answeredRecords.length);
   const correct = answeredRecords.filter(record => record.isCorrect).length;
@@ -1713,36 +1737,37 @@ function renderPerformance() {
   const precision = answeredRecords.length ? Math.round(correct / answeredRecords.length * 100) : 0;
   const overall = allRecords.length ? Math.round(correct / allRecords.length * 100) : 0;
   const distinctQuestions = new Set(answeredRecords.map(record => record.question.id)).size;
-  const pending = state.data.reviews.filter(review => review.status !== 'completed').length;
+  const pending = (state.data.reviews || []).filter(review => review.status !== 'completed').length;
   const totalStudySeconds = activityData.reduce((sum, item) => sum + (Number(item.activity.durationSecs) || 0), 0);
   const hasPerformance = allRecords.length > 0;
-  $('#performanceEmpty').classList.toggle('hidden', hasPerformance || allCompleted.length > 0);
-  $('#performanceNoResults')?.classList.toggle('hidden', hasPerformance || allCompleted.length === 0);
-  $('#performanceData').classList.toggle('hidden', !hasPerformance);
+  const hasCompleted = allCompleted.length > 0;
+  $('#performanceEmpty')?.classList.toggle('hidden', hasCompleted);
+  $('#performanceNoResults')?.classList.toggle('hidden', !hasCompleted || hasPerformance);
+  $('#performanceData')?.classList.toggle('hidden', !hasPerformance);
   const periodControl = $('#performancePeriod');
   if (periodControl && periodControl.value !== period) periodControl.value = period;
   const periodLabel = period === 'all' ? 'todo o histórico' : `os últimos ${period} dias`;
   const activeFilters = [filters.area,filters.subject,filters.topic].filter(Boolean);
-  $('#performancePeriodNote').textContent = `${activityData.length} atividades com questões correspondentes em ${periodLabel}.${activeFilters.length ? ` Filtros ativos: ${activeFilters.join(' · ')}.` : ''}`;
-  if (!hasPerformance) return;
+  const periodNote = $('#performancePeriodNote');
+  if (periodNote) periodNote.textContent = `${activityData.length} atividades com questões correspondentes em ${periodLabel}.${activeFilters.length ? ` Filtros ativos: ${activeFilters.join(' · ')}.` : ''}`;
+  if (!hasPerformance) {
+    const placeholders = {
+      performanceMetrics: '<div class="empty-inline">Nenhuma resposta para os filtros atuais.</div>',
+      performanceOverview: '', confidenceStats: '<div class="empty-inline">Sem respostas registradas.</div>',
+      areaBars: '<div class="empty-inline">Sem dados por área.</div>', subjectBars: '<div class="empty-inline">Sem dados por matéria.</div>',
+      difficultyBars: '<div class="empty-inline">Sem dados por dificuldade.</div>', weakTopics: '<div class="empty-inline">Ainda não há assuntos analisáveis.</div>',
+      errorPatternList: '<div class="empty-inline">Sem categorias de erro.</div>', errorReasonList: '<div class="empty-inline">Nenhum motivo registrado.</div>',
+      performanceTrend: '<div class="empty-inline">Sem histórico suficiente.</div>', studyRecommendations: '<div class="empty-inline">Sem recomendações.</div>',
+      activityHistory: '<div class="empty-inline">Nenhuma atividade neste filtro.</div>', triPanel: '<div class="empty-inline">Estimativa experimental indisponível.</div>'
+    };
+    for (const [id,html] of Object.entries(placeholders)) { const node=$(`#${id}`); if(node) node.innerHTML=html; }
+    return;
+  }
 
   const sampleLabel = answeredRecords.length < 10 ? 'Amostra pequena' : answeredRecords.length < 30 ? 'Amostra em formação' : 'Amostra mais consistente';
-  let comparisonMarkup = '<div class="metric-card"><strong>—</strong><span>comparação de períodos</span></div>';
-  if (period !== 'all') {
-    const windowMs = Number(period) * 86400000;
-    const previousStart = Date.now() - windowMs * 2;
-    const previousActivities = allCompleted.filter(activity => {
-      const time = Date.parse(activity.endedAt || activity.createdAt);
-      return time >= previousStart && time < cutoff;
-    });
-    const previousRecords = buildActivityData(previousActivities).flatMap(item => item.records).filter(record => record.hasResponse);
-    if (previousRecords.length) {
-      const previousCorrect = previousRecords.filter(record => record.isCorrect).length;
-      const delta = precision - Math.round(previousCorrect / previousRecords.length * 100);
-      comparisonMarkup = `<div class="metric-card"><strong>${delta > 0 ? '+' : ''}${delta} pp</strong><span>variação da precisão</span></div>`;
-    } else comparisonMarkup = '<div class="metric-card"><strong>—</strong><span>período anterior</span></div>';
-  }
-  $('#performanceMetrics').innerHTML = `${comparisonMarkup}<div class="metric-card"><strong>${precision}%</strong><span>precisão nas respondidas</span><small>${sampleLabel} · ${answeredRecords.length} respostas</small></div><div class="metric-card"><strong>${overall}%</strong><span>aproveitamento total</span><small>${correct} acertos em ${allRecords.length} questões</small></div><div class="metric-card"><strong>${correct}</strong><span>respostas corretas</span></div><div class="metric-card"><strong>${wrong}</strong><span>respostas incorretas</span></div><div class="metric-card"><strong>${unanswered}</strong><span>questões em branco</span></div><div class="metric-card"><strong>${distinctQuestions}</strong><span>questões únicas respondidas</span></div><div class="metric-card"><strong>${activityData.length}</strong><span>atividades com questões no filtro</span></div><div class="metric-card"><strong>${durationLabel(totalStudySeconds)}</strong><span>${activeFilters.length ? 'duração das atividades correspondentes' : 'tempo de estudo registrado'}</span></div><div class="metric-card"><strong>${pending}</strong><span>revisões pendentes (geral)</span></div>`;
+  const overview = $('#performanceOverview');
+  if (overview) overview.innerHTML = `<section class="performance-overview-card"><div class="performance-overview-main"><span class="performance-overview-label">APROVEITAMENTO NAS RESPOSTAS</span><strong>${precision}%</strong><small>${correct} acertos em ${answeredRecords.length} respostas · ${sampleLabel.toLowerCase()}</small><div class="performance-progress-track"><i style="width:${precision}%"></i></div></div><div class="performance-overview-counts"><div><b class="good">${correct}</b><span>Acertos</span></div><div><b class="bad">${wrong}</b><span>Erros</span></div><div><b>${unanswered}</b><span>Em branco</span></div></div></section>`;
+  $('#performanceMetrics').innerHTML = `<div class="metric-card"><strong>${allRecords.length}</strong><span>Tentativas de questão</span><small>${distinctQuestions} questões diferentes</small></div><div class="metric-card"><strong>${activityData.length}</strong><span>Atividades concluídas</span></div><div class="metric-card"><strong>${durationLabel(totalStudySeconds)}</strong><span>Tempo registrado</span></div><div class="metric-card"><strong>${pending}</strong><span>Revisões pendentes</span></div><div class="metric-card"><strong>${overall}%</strong><span>Aproveitamento incluindo brancos</span></div>`;
 
   const confidenceNames = { unsure: 'Com dúvida', guess: 'Chutei', confident: 'Confiante' };
   $('#confidenceStats').innerHTML = ['unsure','guess','confident'].map(level => {
@@ -1756,15 +1781,14 @@ function renderPerformance() {
     records.forEach(record => {
       const key = keyGetter(record.question) || 'Não informada';
       const item = map.get(key) || { total: 0, correct: 0 };
-      item.total++;
-      if (record.isCorrect) item.correct++;
-      map.set(key,item);
+      item.total++; if (record.isCorrect) item.correct++; map.set(key,item);
     });
     const stats = [...map.entries()].map(([name,item]) => ({ name,...item, percentage: Math.round(item.correct / item.total * 100) })).sort((a,b) => b.total - a.total || a.name.localeCompare(b.name,'pt-BR'));
-    $(`#${targetId}`).innerHTML = stats.length ? stats.map(item => `<div class="bar-item"><div class="bar-label"><span>${escapeHTML(item.name)}</span><b>${item.percentage}% · ${item.total} respostas</b></div><div class="bar-track"><i style="width:${item.percentage}%"></i></div></div>`).join('') : `<div class="empty-inline">${emptyText}</div>`;
+    const node = $(`#${targetId}`);
+    if (node) node.innerHTML = stats.length ? stats.map(item => `<div class="bar-item"><div class="bar-label"><span>${escapeHTML(item.name)}</span><b>${item.percentage}% · ${item.total} tentativas</b></div><div class="bar-track"><i style="width:${item.percentage}%"></i></div></div>`).join('') : `<div class="empty-inline">${emptyText}</div>`;
   };
-  renderDistribution(answeredRecords, question => questionArea(question), 'areaBars', 'Sem respostas por área no período.');
-  renderDistribution(answeredRecords, question => questionSubject(question), 'subjectBars', 'Sem respostas por matéria no período.');
+  renderDistribution(answeredRecords, question => questionArea(question), 'areaBars', 'Sem respostas por área.');
+  renderDistribution(answeredRecords, question => questionSubject(question), 'subjectBars', 'Sem respostas por matéria.');
   renderDistribution(answeredRecords, question => question.difficulty, 'difficultyBars', 'Sem respostas classificadas por dificuldade.');
 
   const topicMap = new Map();
@@ -1773,65 +1797,73 @@ function renderPerformance() {
     const topics = topicValues(question);
     for (const topic of topics.length ? topics : ['Sem assunto']) {
       const key = `${questionSubject(question) || questionArea(question) || 'Conteúdo'} · ${topic}`;
-      const item = topicMap.get(key) || { subject: questionSubject(question) || questionArea(question) || 'Conteúdo', topic, total: 0, correct: 0 };
-      item.total++; if (record.isCorrect) item.correct++;
+      const item = topicMap.get(key) || { subject: questionSubject(question) || questionArea(question) || 'Conteúdo', topic, total: 0, correct: 0, wrong: 0 };
+      item.total++; if (record.isCorrect) item.correct++; else item.wrong++;
       topicMap.set(key,item);
     }
   });
   const topicStats = [...topicMap.entries()].map(([name,item]) => ({ name,...item, accuracy: item.correct / item.total })).sort((a,b) => a.accuracy - b.accuracy || b.total - a.total);
-  $('#weakTopics').innerHTML = topicStats.length ? topicStats.slice(0,8).map(item => `<div class="compact-item"><span><b>${escapeHTML(item.name)}</b><small>${item.correct}/${item.total} acertos · ${item.total < 5 ? 'Amostra pequena' : item.accuracy < .6 ? 'Prioridade' : item.accuracy < .8 ? 'Reforçar' : 'Consistente'}</small></span><strong>${Math.round(item.accuracy * 100)}%</strong></div>`).join('') : '<div class="empty-inline">Sem dados.</div>';
+  $('#weakTopics').innerHTML = topicStats.length ? topicStats.slice(0,10).map(item => {
+    const tag = item.total === 1 ? 'Indício inicial' : item.accuracy < .5 ? 'Atenção' : item.accuracy < .75 ? 'Reforçar' : 'Consistente';
+    const statusClass = item.total === 1 ? 'warning-tag' : item.accuracy < .5 ? 'danger-tag' : item.accuracy < .75 ? 'warning-tag' : 'peach';
+    return `<div class="compact-item performance-topic-row"><span><b>${escapeHTML(item.name)}</b><small>${item.correct}/${item.total} acertos · ${item.wrong} erros · ${item.total === 1 ? 'uma tentativa; sinal ainda inicial' : `${item.total} tentativas`}</small><em class="tag ${statusClass}">${tag}</em></span><strong>${Math.round(item.accuracy * 100)}%</strong></div>`;
+  }).join('') : '<div class="empty-inline">Sem assuntos classificados.</div>';
 
   const errorPatterns = new Map();
   answeredRecords.filter(record => !record.isCorrect).forEach(record => {
     const rawCategories = record.question?.errorCategories;
     const categories = Array.isArray(rawCategories) ? rawCategories : (typeof rawCategories === 'string' ? [rawCategories] : []);
-    for (const category of categories) {
-      const label = String(category).trim();
-      if (label) errorPatterns.set(label,(errorPatterns.get(label) || 0) + 1);
-    }
+    for (const category of categories) { const label = String(category).trim(); if (label) errorPatterns.set(label,(errorPatterns.get(label) || 0) + 1); }
   });
   const rankedErrors = [...errorPatterns.entries()].sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0,8);
-  $('#errorPatternList').innerHTML = rankedErrors.length ? rankedErrors.map(([name,count]) => `<div class="compact-item"><span><b>${escapeHTML(name)}</b></span><strong>${count}</strong></div>`).join('') : '<div class="empty-inline">Sem categorias.</div>';
-
+  $('#errorPatternList').innerHTML = rankedErrors.length ? rankedErrors.map(([name,count]) => `<div class="compact-item"><span><b>${escapeHTML(name)}</b></span><strong>${count}</strong></div>`).join('') : '<div class="empty-inline">O banco não possui categorias de erro suficientes.</div>';
   const errorReasons = new Map();
-  answeredRecords.filter(record => !record.isCorrect && record.answer.errorReason).forEach(record => {
-    const reason = errorReasonLabel(record.answer.errorReason);
-    errorReasons.set(reason,(errorReasons.get(reason) || 0) + 1);
-  });
-  const reasonEntries = [...errorReasons.entries()].sort((a,b) => b[1] - a[1]);
-  $('#errorReasonList').innerHTML = reasonEntries.length ? reasonEntries.map(([name,count]) => `<div class="compact-item"><span><b>${escapeHTML(name)}</b></span><strong>${count}</strong></div>`).join('') : '<div class="empty-inline">Sem motivos registrados.</div>';
+  answeredRecords.filter(record => !record.isCorrect && record.answer.errorReason).forEach(record => { const reason=errorReasonLabel(record.answer.errorReason); errorReasons.set(reason,(errorReasons.get(reason)||0)+1); });
+  const reasonEntries = [...errorReasons.entries()].sort((a,b)=>b[1]-a[1]);
+  $('#errorReasonList').innerHTML = reasonEntries.length ? reasonEntries.map(([name,count])=>`<div class="compact-item"><span><b>${escapeHTML(name)}</b></span><strong>${count}</strong></div>`).join('') : '<div class="empty-inline">Nenhum motivo de erro informado.</div>';
 
-  const trend = activityData.slice(-12);
+  // Aggregate completed attempts by calendar week rather than by individual activity.
+  const weekly = new Map();
+  for (const item of activityData) {
+    const date = new Date(item.activity.endedAt || item.activity.createdAt);
+    if (!Number.isFinite(date.getTime())) continue;
+    const weekday = (date.getDay() + 6) % 7;
+    const start = new Date(date); start.setDate(date.getDate() - weekday); start.setHours(0,0,0,0);
+    const key = start.toISOString().slice(0,10);
+    const bucket = weekly.get(key) || { start, total: 0, correct: 0, answered: 0 };
+    bucket.total += item.records.length;
+    for (const record of item.records) if (record.hasResponse) { bucket.answered++; if (record.isCorrect) bucket.correct++; }
+    weekly.set(key,bucket);
+  }
+  const trend = [...weekly.values()].sort((a,b)=>a.start-b.start).slice(-12);
   if (trend.length) {
-    const w = 560, h = 150, pad = 22;
-    const coords = trend.map((item,index) => {
-      const itemCorrect = item.records.filter(record => record.hasResponse && record.isCorrect).length;
-      const percentage = Math.round(itemCorrect / item.records.length * 100);
-      return { x: trend.length === 1 ? w / 2 : pad + index * (w - 2 * pad) / (trend.length - 1), y: h - pad - (percentage / 100) * (h - 2 * pad), value: percentage, label: item.activity.title || 'Atividade' };
-    });
-    const polyline = coords.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
-    $('#performanceTrend').innerHTML = `<div class="trend-summary"><b>${coords.at(-1).value}%</b><span>aproveitamento na última atividade · ${coords.length} pontos no gráfico${activeFilters.length ? ' · filtros aplicados' : ''}</span></div><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Evolução do aproveitamento nas atividades concluídas"><line x1="${pad}" y1="${pad}" x2="${w-pad}" y2="${pad}" class="trend-grid-line"/><line x1="${pad}" y1="${h/2}" x2="${w-pad}" y2="${h/2}" class="trend-grid-line"/><line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" class="trend-grid-line"/><polyline points="${polyline}" class="trend-line"/>${coords.map(point => `<circle cx="${point.x}" cy="${point.y}" r="4" class="trend-point"><title>${escapeHTML(point.label)}: ${point.value}%</title></circle>`).join('')}</svg><div class="trend-axis"><span>0%</span><span>50%</span><span>100%</span></div>`;
-  } else $('#performanceTrend').innerHTML = '<div class="empty-inline">Sem dados.</div>';
+    const w=560,h=164,pad=28;
+    const coords=trend.map((item,index)=>{const percentage=item.answered?Math.round(item.correct/item.answered*100):0;return{x:trend.length===1?w/2:pad+index*(w-2*pad)/(trend.length-1),y:h-pad-(percentage/100)*(h-2*pad),value:percentage,label:item.start.toLocaleDateString('pt-BR',{day:'2-digit',month:'short'}),count:item.total};});
+    const points=coords.map(point=>`${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' ');
+    $('#performanceTrend').innerHTML=`<div class="trend-summary"><b>${coords.at(-1).value}%</b><span>precisão na última semana com atividade · ${coords.at(-1).count} questões tentadas</span></div><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Evolução semanal da precisão"><line x1="${pad}" y1="${pad}" x2="${w-pad}" y2="${pad}" class="trend-grid-line"/><line x1="${pad}" y1="${h/2}" x2="${w-pad}" y2="${h/2}" class="trend-grid-line"/><line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" class="trend-grid-line"/><polyline points="${points}" class="trend-line"/>${coords.map(point=>`<circle cx="${point.x}" cy="${point.y}" r="4" class="trend-point"><title>Semana de ${escapeHTML(point.label)}: ${point.value}% · ${point.count} questões</title></circle>`).join('')}</svg><div class="trend-axis"><span>0%</span><span>50%</span><span>100%</span></div>`;
+  } else $('#performanceTrend').innerHTML='<div class="empty-inline">Ainda não há histórico semanal.</div>';
 
-  const recommendations = topicStats.filter(item => item.total >= 3 && item.accuracy < .8).slice(0,5);
-  $('#studyRecommendations').innerHTML = recommendations.map(item => {
-    const priority = item.total >= 5 && item.accuracy < .6;
-    const label = priority ? 'Prioridade alta' : 'Consolidar';
-    const ids = state.data.questions.filter(question => (questionSubject(question) || questionArea(question) || 'Conteúdo') === item.subject && topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(item.topic))).map(question => question.id);
-    return `<article class="recommendation-item"><div><span class="tag ${priority ? 'danger-tag' : 'warning-tag'}">${label}</span><b>${escapeHTML(item.name)}</b><small>${Math.round(item.accuracy * 100)}% de precisão · ${item.total} respostas analisadas${item.total < 5 ? ' · amostra ainda limitada' : ''}</small></div><button class="button small secondary" data-action="create-pending-topic-task" data-subject="${safeAttr(item.subject)}" data-topic="${safeAttr(item.topic)}" ${ids.length ? '' : 'disabled'}>Criar tarefa</button></article>`;
-  }).join('') || '<div class="empty-inline">Sem dados para recomendações.</div>';
+  const recommendationsEnabled = state.data.settings?.find(item=>item.key==='performanceRecommendationsEnabled')?.value !== false;
+  const recommendations = topicStats.filter(item => item.accuracy < .8).slice(0,6);
+  const recommendationToggle = $('#togglePerformanceRecommendations');
+  if (recommendationToggle) recommendationToggle.textContent = recommendationsEnabled ? 'Pausar recomendações' : 'Ativar recomendações';
+  $('#studyRecommendations').innerHTML = !recommendationsEnabled
+    ? '<div class="empty-inline">Recomendações automáticas pausadas. A análise de desempenho continua disponível.</div>'
+    : recommendations.map(item => {
+      const early = item.total < 3;
+      const priority = !early && item.total >= 3 && item.accuracy < .5;
+      const label = early ? 'Sinal inicial' : priority ? 'Prioridade alta' : 'Reforçar';
+      const ids = (state.data.questions || []).filter(question => (questionSubject(question) || questionArea(question) || 'Conteúdo') === item.subject && topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(item.topic))).map(question => question.id);
+      return `<article class="recommendation-item"><div><span class="tag ${early?'warning-tag':priority?'danger-tag':'warning-tag'}">${label}</span><b>${escapeHTML(item.name)}</b><small>${Math.round(item.accuracy*100)}% de precisão · ${item.total} tentativas${early?' · conclusão ainda preliminar':''}</small></div><button class="button small secondary" data-action="create-pending-topic-task" data-subject="${safeAttr(item.subject)}" data-topic="${safeAttr(item.topic)}" ${ids.length?'':'disabled'}>Criar tarefa</button></article>`;
+    }).join('') || '<div class="empty-inline">Nenhuma prioridade identificada nos filtros atuais.</div>';
 
   $('#activityHistory').innerHTML = activityData.slice().reverse().map(item => {
-    const records = item.records;
-    const answered = records.filter(record => record.hasResponse).length;
-    const hits = records.filter(record => record.hasResponse && record.isCorrect).length;
-    const errors = records.filter(record => record.hasResponse && !record.isCorrect).length;
-    const blanks = records.length - answered;
-    const score = Math.round(hits / records.length * 100);
-    return `<div class="history-row"><span><b>${escapeHTML(item.activity.title)}</b><small>${formatDate(item.activity.endedAt || item.activity.createdAt)} · ${hits} acertos · ${errors} erros · ${blanks} em branco · ${records.length} questões no filtro · ${durationLabel(item.activity.durationSecs)}</small></span><span class="activity-history-actions"><strong class="history-score">${score}%</strong><button class="text-button" data-action="view-activity-result" data-id="${safeAttr(item.activity.id)}">Ver resultado completo</button></span></div>`;
+    const records=item.records; const answered=records.filter(record=>record.hasResponse).length; const hits=records.filter(record=>record.hasResponse&&record.isCorrect).length; const errors=records.filter(record=>record.hasResponse&&!record.isCorrect).length; const blanks=records.length-answered; const score=answered?Math.round(hits/answered*100):0;
+    return `<div class="history-row"><span><b>${escapeHTML(item.activity.title || 'Atividade sem título')}</b><small>${formatDate(item.activity.endedAt || item.activity.createdAt)} · ${hits} acertos · ${errors} erros · ${blanks} em branco · ${records.length} questões no filtro · ${durationLabel(item.activity.durationSecs)}</small></span><span class="activity-history-actions"><strong class="history-score">${score}%</strong><button class="text-button" data-action="edit-activity-title" data-id="${safeAttr(item.activity.id)}">Renomear</button><button class="text-button" data-action="view-activity-result" data-id="${safeAttr(item.activity.id)}">Ver resultado</button></span></div>`;
   }).join('') || '<div class="empty-inline">Nenhuma atividade concluída no período.</div>';
-  renderTriEstimate(answeredRecords.map(record => record.answer), activityData.map(item => item.activity), filters);
+  renderTriEstimate(answeredRecords.map(record => record.answer), activityData.map(item=>item.activity), filters);
 }
+
 function errorReasonLabel(value) {
   return ({ content:'Falta de conteúdo', interpretation:'Interpretação do enunciado', calculation:'Erro de cálculo', confusion:'Confusão conceitual', time:'Gestão do tempo', insecurity:'Insegurança na escolha', other:'Outro motivo' })[value] || 'Não informado';
 }
@@ -2236,18 +2268,32 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.9.1</span></div><label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label><section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small></small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div></section><div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade aleatória</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div><label class="field-label hidden" id="packageTaskQuantityWrap"><span>Quantidade de questões aleatórias</span><input id="packageTaskQuantity" type="number" min="1" max="${ids.length}" value="${Math.min(20,ids.length)}"/></label><div class="task-manual-controls hidden" id="packageTaskManualControls"><div class="task-manual-heading"><div><b>Seleção manual</b><small id="packageTaskSelectionCount">0 selecionadas</small></div><div class="inline-actions"><button class="text-button" type="button" data-action="task-select-visible">Selecionar página</button><button class="text-button" type="button" data-action="task-clear-selection">Limpar seleção</button></div></div><div id="packageTaskQuestionList" class="task-question-list"></div><div class="task-list-pagination" id="packageTaskPagination"></div></div><label class="check-row task-builder-shuffle"><input id="packageTaskShuffle" type="checkbox"/><span><b>Embaralhar a ordem das questões</b></span></label><div class="task-selection-summary" id="packageTaskSummary">Todas incluídas.</div><div class="task-correction-settings"><b>Correção personalizada</b><label class="field-label">Momento da correção<select id="packageCorrectionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada bloco de questões</option></select></label><label class="field-label hidden" id="packageCorrectionIntervalRow">Questões por bloco<input id="packageCorrectionInterval" type="number" min="2" max="100" value="5"/></label></div></div>`;
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.0</span></div>
+  <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
+  <section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small></small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div></section>
+  <div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade personalizada</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div>
+  <label class="field-label hidden" id="packageTaskQuantityWrap"><span>Quantidade de questões</span><input id="packageTaskQuantity" type="number" min="1" max="${ids.length}" value="${Math.min(20,ids.length)}"/></label>
+  <label class="field-label hidden" id="packageTaskStrategyWrap"><span>Estratégia de seleção</span><select id="packageTaskStrategy"><option value="random">Aleatória</option><option value="balanced">Distribuição equilibrada por matéria</option><option value="weakness">Priorizar questões com menor aproveitamento</option><option value="review">Priorizar revisões pendentes</option></select></label>
+  <div class="task-manual-controls hidden" id="packageTaskManualControls"><div class="task-manual-heading"><div><b>Seleção manual</b><small id="packageTaskSelectionCount">0 selecionadas</small></div><div class="inline-actions"><button class="text-button" type="button" data-action="task-select-visible">Selecionar página</button><button class="text-button" type="button" data-action="task-clear-selection">Limpar seleção</button></div></div><div id="packageTaskQuestionList" class="task-question-list"></div><div class="task-list-pagination" id="packageTaskPagination"></div></div>
+  <label class="check-row task-builder-shuffle"><input id="packageTaskShuffle" type="checkbox"/><span><b>Embaralhar a ordem das questões</b></span></label>
+  <label class="check-row task-builder-include-solved"><input id="packageTaskIncludeSolved" type="checkbox" checked/><span><b>Incluir questões já resolvidas</b></span></label>
+  <div class="task-selection-summary" id="packageTaskSummary">Todas incluídas.</div>
+  ${renderTaskConfigFields('package', DEFAULT_ACTIVITY_CONFIG)}</div>`;
   openModal('Criar tarefa a partir do pacote',body,`<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button secondary" data-action="resolve-import-task">Resolver agora ↗</button><button class="button primary" data-action="save-import-task">Adicionar às tarefas</button>`,'GERADOR DE TAREFAS');
   $('#modal').classList.add('task-builder-modal');
   renderImportTaskBuilder();
 }
+
 function taskBuilderCandidates() {
   const draft=state.importTaskDraft; if(!draft) return [];
   const filters=draft.filters || {areas:[],subjects:[],topics:[]};
   const selectedSet=key=>new Set((filters[key]||[]).map(normalizeSearch));
   const areas=selectedSet('areas'),subjects=selectedSet('subjects'),topics=selectedSet('topics');
   const difficulty=$('#packageTaskDifficulty')?.value||'';
-  const filtered = draft.ids.map(id=>questionById(id)).filter(Boolean).filter(q=>(!areas.size||areas.has(normalizeSearch(questionArea(q))))&&(!subjects.size||subjects.has(normalizeSearch(questionSubject(q))))&&(!topics.size||topicValues(q).some(value=>topics.has(normalizeSearch(value))))&&(!difficulty||normalizeSearch(q.difficulty)===normalizeSearch(difficulty)));
+  const includeSolved = $('#packageTaskIncludeSolved')?.checked !== false;
+  const completedIds = new Set((state.data.activities || []).filter(item=>item.status==='completed').map(item=>item.id));
+  const answeredIds = new Set((state.data.answers || []).filter(answer=>completedIds.has(answer.activityId) && answer.response != null && answer.response !== '' && answer.isCorrect != null).map(answer=>String(answer.questionId)));
+  const filtered = draft.ids.map(id=>questionById(id)).filter(Boolean).filter(q=>(!areas.size||areas.has(normalizeSearch(questionArea(q))))&&(!subjects.size||subjects.has(normalizeSearch(questionSubject(q))))&&(!topics.size||topicValues(q).some(value=>topics.has(normalizeSearch(value))))&&(!difficulty||normalizeSearch(q.difficulty)===normalizeSearch(difficulty))&&(includeSolved||!answeredIds.has(String(q.id))));
   return keepOnlyCompleteTextBaseGroups(filtered, draft.ids);
 }
 function renderImportTaskBuilder() {
@@ -2266,6 +2312,7 @@ function renderImportTaskBuilder() {
   }
   const mode=$('#packageTaskMode').value;
   $('#packageTaskQuantityWrap').classList.toggle('hidden',mode!=='random');
+  $('#packageTaskStrategyWrap')?.classList.toggle('hidden',mode!=='random');
   $('#packageTaskManualControls').classList.toggle('hidden',mode!=='manual');
   const max=candidates.length;
   const quantity=$('#packageTaskQuantity'); if(quantity){quantity.max=String(max);quantity.value=String(Math.min(Math.max(1,Number(quantity.value)||1),Math.max(1,max)));}
@@ -2278,15 +2325,36 @@ function renderImportTaskBuilder() {
   $('#packageTaskQuestionList').innerHTML=visible.map((unit,index)=>{const ids=unit.questions.map(q=>q.id);const checked=ids.every(id=>draft.selectedIds.has(id));const first=unit.questions[0];const numbers=unit.questions.map(q=>q.sourceQuestionNumber||q.id).join(' · ');const base=textBaseById(unit.textBaseId);return `<label class="task-question-choice ${unit.shared?'task-question-choice-group':''}"><input type="checkbox" data-package-task-unit="${index}" ${checked?'checked':''}/><span><b>${unit.shared?`Bloco de texto · ${unit.questions.length} questões`:`${escapeHTML(first.id)} · ${escapeHTML(questionSubject(first)||questionArea(first))}`}</b>${unit.shared?`<small>${escapeHTML(base?.title||'Texto-base compartilhado')} · questões ${escapeHTML(numbers)}</small>`:''}<small>${escapeHTML(questionSubject(first)||questionArea(first))} · ${escapeHTML(first.primaryTopic||'Sem assunto')} · ${escapeHTML(first.difficulty||'Sem nível')}</small><small>${escapeHTML(String(first.statement||'').slice(0,120))}${String(first.statement||'').length>120?'…':''}</small></span></label>`;}).join('')||'<div class="empty-inline">Nenhuma questão corresponde aos filtros ou os filtros dividem um texto compartilhado.</div>';
   $('#packageTaskPagination').innerHTML=pageCount>1?`<button class="button small secondary" data-task-manual-page="${Math.max(0,draft.manualPage-1)}" ${draft.manualPage===0?'disabled':''}>Anterior</button><span>Página ${draft.manualPage+1} de ${pageCount}</span><button class="button small secondary" data-task-manual-page="${Math.min(pageCount-1,draft.manualPage+1)}" ${draft.manualPage===pageCount-1?'disabled':''}>Próxima</button>`:'';
   const count=mode==='manual'?selected.length:mode==='random'?Math.min(Number(quantity?.value)||1,max):max;
-  $('#packageTaskSummary').textContent=mode==='manual'?`${count}/${max} selecionadas`:mode==='random'?`${count}/${max} sorteadas`:`${count} questões incluídas`;
+  $('#packageTaskSummary').textContent=mode==='manual'?`${count}/${max} selecionadas`:mode==='random'?`${count}/${max} questões · ${$('#packageTaskStrategy')?.selectedOptions?.[0]?.textContent || 'Aleatória'}`:`${count} questões incluídas`;
   $('#modalFooter button[data-action="save-import-task"],#modalFooter button[data-action="resolve-import-task"]').forEach(button=>button.disabled=count===0);
+  const intervalRow=$('#packageCorrectionIntervalRow'); if(intervalRow) intervalRow.classList.toggle('hidden',$('#packageCorrectionMode')?.value!=='interval');
+  const timerEnabled=$('#packageTimerEnabled')?.checked===true; const timerInput=$('#packageTimerMinutes'); if(timerInput) timerInput.disabled=!timerEnabled;
+  const timerRow=$('#packageTimerDurationRow'); if(timerRow) timerRow.style.opacity=timerEnabled?'1':'.55';
 }
-function resolveImportTaskIds() {
+async function resolveImportTaskIds() {
   const draft=state.importTaskDraft; if(!draft) return [];
   const candidates=taskBuilderCandidates(); const mode=$('#packageTaskMode').value;
   let units=buildQuestionUnits(candidates);
   if(mode==='manual') units=units.filter(unit=>unit.questions.every(q=>draft.selectedIds.has(q.id)));
-  if(mode==='random') units=takeUnitsForQuestionCount(weightedRandomUnits(units), Math.min(Number($('#packageTaskQuantity').value)||1,candidates.length));
+  if(mode==='random') {
+    const amount=Math.min(Number($('#packageTaskQuantity').value)||1,candidates.length);
+    const strategy=$('#packageTaskStrategy')?.value||'random';
+    if(strategy==='balanced') {
+      const buckets=new Map();
+      weightedRandomUnits(units).forEach(unit=>{const key=questionSubject(unit.questions[0])||questionArea(unit.questions[0])||'Outros';if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(unit);});
+      const selected=[];let count=0;
+      while(count<amount && [...buckets.values()].some(bucket=>bucket.length)){for(const bucket of buckets.values())if(bucket.length&&count<amount){const unit=bucket.shift();selected.push(unit);count+=unit.questions.length;}}
+      units=selected;
+    } else if(strategy==='weakness') {
+      const scores=await computeQuestionAccuracy();
+      const ranked=[...units].sort((a,b)=>{const avg=unit=>unit.questions.reduce((sum,q)=>sum+(scores.get(q.id)?.accuracy??1),0)/unit.questions.length;return avg(a)-avg(b)||b.weight-a.weight;});
+      units=takeUnitsForQuestionCount(ranked.every(unit=>unit.questions.every(q=>!scores.has(q.id)))?weightedRandomUnits(units):ranked,amount);
+    } else if(strategy==='review') {
+      const dueIds=new Set((state.data.reviews||[]).filter(review=>review.status!=='completed'&&Date.parse(review.dueAt)<=Date.now()).map(review=>review.questionId));
+      const due=units.filter(unit=>unit.questions.some(q=>dueIds.has(q.id))).sort((a,b)=>Number(a.shared)-Number(b.shared));
+      units=takeUnitsForQuestionCount([...due,...weightedRandomUnits(units.filter(unit=>!due.includes(unit)))],amount);
+    } else units=takeUnitsForQuestionCount(weightedRandomUnits(units),amount);
+  }
   if($('#packageTaskShuffle').checked) units=randomize(units);
   // orderQuestionIdsWithTextBaseGroups expects question objects as its universe,
   // not a list of IDs. Passing draft.ids (strings) made every lookup fail and
@@ -2295,13 +2363,14 @@ function resolveImportTaskIds() {
   return orderQuestionIdsWithTextBaseGroups(flattenQuestionUnits(units).map(q=>q.id), packageQuestions);
 }
 async function saveImportTask(resolveNow=false) {
-  const ids=resolveImportTaskIds(); if(!ids.length) return toast('Selecione ao menos uma questão para a tarefa.');
+  const ids=await resolveImportTaskIds(); if(!ids.length) return toast('Selecione ao menos uma questão para a tarefa.');
   const title=String($('#packageTaskTitle').value||'Tarefa de questões importadas').trim().slice(0,100)||'Tarefa de questões importadas';
   const source=state.importTaskDraft.source || {type:'package',packageKey:state.importTaskDraft.packageKey};
-  const correctionConfig = normalizeActivityConfig({ correctionMode: $('#packageCorrectionMode')?.value || 'end', correctionInterval: $('#packageCorrectionInterval')?.value || 5 });
+  const strategy=$('#packageTaskMode')?.value==='random' ? ($('#packageTaskStrategy')?.value||'random') : ($('#packageTaskMode')?.value||'all');
+  const config=activityConfigFromControls('package',strategy);
   state.importTaskDraft=null; closeModal();
-  if(resolveNow) return createActivityFromIds(ids,title,{...DEFAULT_ACTIVITY_CONFIG,...correctionConfig,strategy:'import'});
-  await createPendingTaskFromIds(ids,title,source,{...DEFAULT_ACTIVITY_CONFIG,...correctionConfig,strategy:'saved-task'});
+  if(resolveNow) return createActivityFromIds(ids,title,{...config,strategy:`package-${strategy}`},source);
+  await createPendingTaskFromIds(ids,title,source,{...config,strategy:`package-${strategy}`});
 }
 function renderPendingTasks() {
   const pending=state.data.activities.filter(item=>item.status==='pending').sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
@@ -2309,18 +2378,18 @@ function renderPendingTasks() {
   section.classList.toggle('hidden',pending.length===0 || state.currentActivity?.status==='running');
   $('#pendingTaskCount').textContent=String(pending.length);
   $('#pendingTaskEmpty').classList.toggle('hidden',pending.length>0);
-  $('#pendingTaskList').innerHTML=pending.map(task=>`<article class="pending-task-item"><div><b>${escapeHTML(task.title)}</b><small>${task.questionIds.length} questões · Criada em ${formatDate(task.createdAt,true)}</small><small>${escapeHTML(task.source?.type==='package'?'Origem: pacote importado':task.source?.type==='packages'?'Origem: seleção de pacotes':'Origem: recomendações de estudo')}</small></div><div class="inline-actions"><button class="button small primary" data-action="start-pending-task" data-id="${safeAttr(task.id)}">Resolver</button><button class="button small secondary" data-action="delete-pending-task" data-id="${safeAttr(task.id)}">Excluir</button></div></article>`).join('');
+  $('#pendingTaskList').innerHTML=pending.map(task=>`<article class="pending-task-item"><div><div class="activity-title-line"><b>${escapeHTML(task.title || 'Tarefa sem título')}</b><button class="icon-action activity-rename-button" data-action="edit-activity-title" data-id="${safeAttr(task.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><small>${task.questionIds.length} questões · Criada em ${formatDate(task.createdAt,true)}</small><small>${escapeHTML(task.source?.type==='package'?'Origem: pacote importado':task.source?.type==='packages'?'Origem: seleção de pacotes':'Origem: recomendações de estudo')}</small></div><div class="inline-actions"><button class="button small primary" data-action="start-pending-task" data-id="${safeAttr(task.id)}">Resolver</button><button class="button small secondary" data-action="delete-pending-task" data-id="${safeAttr(task.id)}">Excluir</button></div></article>`).join('');
 }
 async function createPendingTaskFromIds(ids,title,source={type:'manual'}, config=null) {
   const validIds=orderQuestionIdsWithTextBaseGroups(ids, state.data.questions); if(!validIds.length) return toast('Nenhuma questão disponível para criar a tarefa.');
-  const task={id:makeId('activity'),title,questionIds:validIds,status:'pending',createdAt:nowISO(),source,config:normalizeActivityConfig(config || activityConfigFromBuilder('saved-task'))};
+  const task={id:makeId('activity'),title:String(title||'Tarefa').trim().slice(0,100)||'Tarefa',questionIds:validIds,status:'pending',createdAt:nowISO(),source,config:normalizeActivityConfig(config || activityConfigFromBuilder('saved-task')),schemaVersion:1};
   await putRecord(state.db,'activities',task); await refreshData(); pageNavigate('activity'); toast(`Tarefa adicionada com ${validIds.length} questões.`);
 }
 async function startPendingTask(id) {
   const pending=state.data.activities.find(item=>item.id===id&&item.status==='pending'); if(!pending) return;
   const running=state.data.activities.find(item=>item.status==='running');
   if(running){state.currentActivity=running;await loadActivityAnswers(running.id);pageNavigate('activity');return toast('Conclua ou retome a atividade em andamento antes de iniciar outra.');}
-  const started={...pending,status:'running',startedAt:nowISO(),activeSince:nowISO(),elapsedSecs:0,updatedAt:nowISO()};
+  const started={...pending,title:String(pending.title||'Tarefa sem título'),config:normalizeActivityConfig(pending.config||{}),status:'running',startedAt:nowISO(),activeSince:nowISO(),elapsedSecs:0,updatedAt:nowISO()};
   await putRecord(state.db,'activities',started); state.currentActivity=started; state.activityStart=Date.now();
   await refreshData(); await loadActivityAnswers(started.id); pageNavigate('activity'); renderSession(); startActivityTimer();
 }
@@ -2505,7 +2574,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.9.1', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.10.0', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -2762,7 +2831,7 @@ async function commitImport() {
   }
 }
 
-async function createActivityFromIds(ids, title, config = null) {
+async function createActivityFromIds(ids, title, config = null, source = null) {
   const storedActivities = await getAll(state.db, 'activities');
   state.data.activities = storedActivities;
   const running = storedActivities.filter(item => item.status === 'running').sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
@@ -2774,7 +2843,8 @@ async function createActivityFromIds(ids, title, config = null) {
     return;
   }
   const validIds = orderQuestionIdsWithTextBaseGroups(ids, state.data.questions); if (!validIds.length) return;
-  const activity = { id: makeId('activity'), title, questionIds: validIds, status: 'running', createdAt: nowISO(), startedAt: nowISO(), activeSince: nowISO(), elapsedSecs: 0, config: normalizeActivityConfig(config || activityConfigFromBuilder('import')) };
+  const stamp=nowISO();
+  const activity = { id: makeId('activity'), title: String(title||'Atividade').trim().slice(0,100)||'Atividade', questionIds: validIds, status: 'running', createdAt: stamp, startedAt: stamp, activeSince: stamp, elapsedSecs: 0, config: normalizeActivityConfig(config || activityConfigFromBuilder('import')), ...(source?{source}:{}), schemaVersion: 1 };
   await putRecord(state.db, 'activities', activity); state.currentActivity = activity; state.activityAnswers = new Map(); state.activityStart = Date.now(); await refreshData(); pageNavigate('activity');
 }
 
@@ -2782,6 +2852,30 @@ async function createReviewActivity() {
   const ids = state.data.reviews.filter(item=>item.status!=='completed' && Date.parse(item.dueAt)<=Date.now()).map(item=>item.questionId).filter(id=>questionById(id));
   if (!ids.length) return toast('Não há revisões vencidas para resolver.');
   await createActivityFromIds([...new Set(ids)], 'Sessão de revisão');
+}
+
+function openActivityRenameModal(id) {
+  const activity=state.data.activities.find(item=>item.id===id);
+  if(!activity) return toast('Atividade não encontrada.');
+  openModal('Renomear atividade',`<form id="activityRenameForm" class="modal-form"><label>Novo título<input id="activityRenameTitle" maxlength="100" required value="${safeAttr(activity.title||'Atividade sem título')}"/></label></form>`,`<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="save-activity-title" data-id="${safeAttr(id)}">Salvar nome</button>`,'IDENTIFICAÇÃO');
+  $('#activityRenameTitle')?.focus();
+  $('#activityRenameTitle')?.select();
+}
+async function saveActivityTitle(id) {
+  const activity=state.data.activities.find(item=>item.id===id);
+  if(!activity) return toast('Atividade não encontrada.');
+  const title=String($('#activityRenameTitle')?.value||'').trim().replace(/\s+/g,' ').slice(0,100);
+  if(!title) return toast('Informe um título para a atividade.');
+  const updated={...activity,title,updatedAt:nowISO()};
+  await putRecord(state.db,'activities',updated);
+  if(state.currentActivity?.id===id) state.currentActivity=updated;
+  await refreshData(false);
+  closeModal();
+  if(state.currentActivity?.id===id && updated.status==='running') await renderSession();
+  else if(state.currentActivity?.id===id && updated.status==='completed') await renderResult(updated);
+  else if(state.page==='activity') renderActivityBuilder();
+  if(state.page==='performance') renderPerformance();
+  toast('Título atualizado e salvo no histórico.');
 }
 
 function openNoteEditor(note = null) {
@@ -3113,7 +3207,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  await setSetting(state.db, 'appVersion', '1.9.1');
+  await setSetting(state.db, 'appVersion', '1.10.0');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -3146,7 +3240,7 @@ async function resumeSavedActivity(id) {
     pageNavigate('activity');
     return toast('Salve ou conclua a atividade aberta antes de retomar outra.');
   }
-  const resumed = { ...activity, status: 'running', activeSince: nowISO(), resumedAt: nowISO(), updatedAt: nowISO() };
+  const resumed = { ...activity, title:String(activity.title||'Atividade sem título'), config:normalizeActivityConfig(activity.config||{}), status: 'running', activeSince: nowISO(), resumedAt: nowISO(), updatedAt: nowISO() };
   await putRecord(state.db, 'activities', resumed);
   state.currentActivity = resumed;
   await refreshData(false);
@@ -3494,6 +3588,14 @@ document.addEventListener('click', async event => {
     else if (action === 'create-task-from-package') openImportTaskBuilder(actionButton.dataset.packageKey);
     else if (action === 'create-combined-package-task') openCombinedPackageTaskBuilder();
     else if (action === 'print-performance') window.print();
+    else if (action === 'edit-activity-title') openActivityRenameModal(actionButton.dataset.id);
+    else if (action === 'save-activity-title') await saveActivityTitle(actionButton.dataset.id);
+    else if (action === 'toggle-performance-recommendations') {
+      const current=state.data.settings?.find(item=>item.key==='performanceRecommendationsEnabled')?.value !== false;
+      await setSetting(state.db,'performanceRecommendationsEnabled',!current);
+      await refreshData(false);
+      renderPerformance();
+    }
     else if (action === 'clear-performance-filters') { state.performancePeriod='all'; state.performanceArea=''; state.performanceSubject=''; state.performanceTopic=''; renderPerformance(); }
     else if (action === 'package-details') openPackageDetails(actionButton.dataset.packageKey);
     else if (action === 'delete-import-package-from-record') await deleteImportPackageFromRecord(actionButton.dataset.id);
@@ -3525,7 +3627,6 @@ document.addEventListener('click', async event => {
     else if (action === 'save-question-edit') await saveQuestionEdit(actionButton.dataset.id);
     else if (action === 'finish-activity') await finishActivity(false);
     else if (action === 'confirm-answer') await confirmQuestionAnswer(actionButton.dataset.id);
-    else if (action === 'correct-batch') await correctActivityBatch(actionButton.dataset.batchIndex);
     else if (action === 'discard-activity') await discardCurrentActivity();
     else if (action === 'resume-activity') await resumeSavedActivity(actionButton.dataset.id);
     else if (action === 'delete-saved-activity') await deleteSavedActivity(actionButton.dataset.id);
@@ -3721,7 +3822,7 @@ document.addEventListener('change', async event => {
     if(record){const updated={...record,errorReason:target.value||null,updatedAt:nowISO()};await putRecord(state.db,'answers',updated);const index=state.data.answers.findIndex(item=>item.id===updated.id);if(index>=0)state.data.answers[index]=updated;if(state.page==='performance')renderPerformance();}
     return;
   }
-  if (target.id==='packageTaskMode' || target.id==='packageTaskDifficulty' || target.id==='packageTaskQuantity') { if(state.importTaskDraft) { state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); } return; }
+  if (target.id==='packageTaskMode' || target.id==='packageTaskDifficulty' || target.id==='packageTaskQuantity' || target.id==='packageTaskStrategy' || target.id==='packageTaskIncludeSolved' || target.id==='packageTimerEnabled') { if(state.importTaskDraft) { state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); } return; }
   if (target.id==='packageStatusFilter' || target.id==='packageSort') { renderPackageHistory(); return; }
   if (target.id==='performancePeriod') { state.performancePeriod=target.value; renderPerformance(); return; }
   if (target.id==='performanceAreaFilter') { state.performanceArea=target.value; renderPerformance(); return; }
@@ -3760,7 +3861,7 @@ document.addEventListener('change', async event => {
 document.addEventListener('input', event => {
   if(event.target.id==='packageSearch') { clearTimeout(bankSearchTimer); bankSearchTimer=setTimeout(()=>{if(state.page==='bank')renderPackageHistory();},110); }
   if(event.target.id==='packageTaskTitle' && state.importTaskDraft) return;
-  if(event.target.id==='packageTaskQuantity' && state.importTaskDraft) renderImportTaskBuilder();
+  if(['packageTaskQuantity','packageCorrectionInterval','packageTimerMinutes'].includes(event.target.id) && state.importTaskDraft) renderImportTaskBuilder();
   if (event.target.id === 'bankSearch') { state.bankPage=1; clearTimeout(bankSearchTimer); bankSearchTimer = setTimeout(() => { if (state.page === 'bank') renderBank(); }, 110); }
   if (event.target.id === 'activityTopicSearch') { state.activityTopicSearch = event.target.value; renderActivityTopicList(); }
 });
@@ -3817,10 +3918,25 @@ document.addEventListener('click', event => {
   if (event.target.id === 'persistStorage') requestPersistentStorage();
 });
 
+async function migrateLegacyActivities() {
+  const activities = await getAll(state.db, 'activities');
+  const repairs = [];
+  for (const activity of activities) {
+    const title = String(activity.title || (activity.status === 'pending' ? 'Tarefa sem título' : 'Atividade sem título')).trim();
+    const questionIds = Array.isArray(activity.questionIds) ? activity.questionIds.filter(value => value != null && String(value).trim() !== '').map(String) : [];
+    const config = normalizeActivityConfig(activity.config || {});
+    const repaired = { ...activity, title, questionIds, config, schemaVersion: activity.schemaVersion || 1 };
+    if (JSON.stringify(repaired) !== JSON.stringify(activity)) repairs.push(repaired);
+  }
+  for (let offset=0; offset<repairs.length; offset+=250) await writeBatch(state.db, { activities: repairs.slice(offset, offset+250) });
+}
+
 async function initialize() {
   try {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
+    await migrateLegacyActivities();
+    await setSetting(state.db, 'appVersion', '1.10.0');
     await refreshData(false);
     await cleanupPreviouslyDeletedPackages();
     await refreshData();
@@ -3830,7 +3946,7 @@ async function initialize() {
       await loadActivityAnswers(running.id);
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.9.1',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.10.0',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
