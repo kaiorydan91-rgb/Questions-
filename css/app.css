@@ -2611,3 +2611,11 @@ body { background-attachment: scroll !important; }
 .enem-mode-toggle input { accent-color:var(--peach); margin:0; }
 .enem-mode-hint { display:block; margin-top:9px; color:var(--muted); font-size:10px; line-height:1.5; }
 .enem-mode-active { grid-template-columns: minmax(0,1fr); }
+
+
+/* v1.10.4 — paint only visible sections of long exam/review pages on mobile GPUs. */
+#activitySession .exam-question,
+#activitySession .result-question {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 640px;
+}
