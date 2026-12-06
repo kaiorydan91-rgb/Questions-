@@ -146,14 +146,6 @@ input[type=checkbox], input[type=radio] { accent-color: var(--red); }
 .field-grid { margin-top: 17px; }
 .field-grid .full-field { grid-column: 1 / -1; }
 .field-block { margin-top: 20px; }
-.enem-builder-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 18px; padding: 16px; border: 1px solid rgba(185,130,137,.24); border-radius: 17px; background: linear-gradient(125deg, rgba(141,70,86,.17), rgba(56,67,88,.26)); }
-.enem-builder-copy { min-width: 0; display: grid; gap: 5px; }
-.enem-builder-copy > b { font: 20px var(--font-heading); color: #fff2ee; }
-.enem-builder-copy > span { color: var(--muted); font-size: 10px; }
-.enem-builder-copy > small { color: var(--muted); font-size: 9px; line-height: 1.5; }
-.enem-builder-copy > small#enemExamSummary { color: var(--peach); font-weight: 750; }
-.enem-repeat-option { margin-top: 5px; }
-.enem-builder-option > .button { flex: 0 0 auto; }
 .enem-area-divider { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 12px; padding: 9px 13px; border: 1px solid rgba(185,130,137,.2); border-radius: 12px; background: rgba(141,70,86,.11); }
 .enem-area-divider span { color: var(--text); font-size: 11px; font-weight: 850; letter-spacing: .04em; }
 .enem-area-divider small { color: var(--muted); font-size: 9px; white-space: nowrap; }
@@ -2610,4 +2602,12 @@ body { background-attachment: scroll !important; }
 .answer-feedback-panel.partial .feedback-panel-heading { color: var(--warning, #d6a64b); }
 .answer-feedback-panel.partial .feedback-status-mark { color: var(--warning, #d6a64b); }
 
-@media (max-width: 620px) { .enem-builder-option { align-items: stretch; flex-direction: column; } .enem-builder-option > .button { width: 100%; } }
+
+/* Compact ENEM mode selector inside the area filter. */
+.area-mode-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.area-mode-heading .field-title { margin-bottom:0; }
+.enem-mode-toggle { display:inline-flex; align-items:center; gap:7px; padding:6px 9px; border:1px solid var(--line); border-radius:999px; color:var(--muted); background:rgba(12,15,31,.28); font-size:10px; font-weight:750; cursor:pointer; }
+.enem-mode-toggle:has(input:checked) { color:#fff1f2; border-color:rgba(185,130,137,.5); background:rgba(141,70,86,.22); }
+.enem-mode-toggle input { accent-color:var(--peach); margin:0; }
+.enem-mode-hint { display:block; margin-top:9px; color:var(--muted); font-size:10px; line-height:1.5; }
+.enem-mode-active { grid-template-columns: minmax(0,1fr); }
