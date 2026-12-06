@@ -1,4 +1,30 @@
-# Grafia Questions — versão 1.10.0
+# Grafia Questions — versão 1.10.2
+
+## Atualização 1.10.2 — seleção estratégica de provas ENEM
+
+- Substituído o preenchimento aleatório por seleção determinística orientada por uma matriz estratégica. Com o mesmo banco, filtros e respostas registradas, a montagem gera a mesma seleção.
+- A composição por matéria usa pesos históricos de recorrência por área; dentro de cada matéria, os assuntos recebem metas proporcionais à frequência histórica e à prioridade temática disponível.
+- A seleção considera variedade de habilidades e fontes, equilíbrio de dificuldade (meta heurística de 30% fácil, 50% média e 20% difícil) e variedade de questões com recursos visuais (meta flexível de 40%, limitada pelo acervo disponível).
+- A ordenação intercala matérias, assuntos, níveis e formatos para reduzir blocos repetitivos, mantendo cada grupo de texto-base junto.
+- Os alvos são adaptados automaticamente aos filtros, à classificação existente e à disponibilidade real do banco. Assuntos sem correspondência no perfil histórico continuam elegíveis em categorias residuais identificadas pelo próprio assunto; não são descartados.
+- A distribuição de 45 questões por área, o modo de 45/90/135/180 questões, a separação por dia, o recorte 5 Inglês + 40 demais questões de Linguagens e a exclusão de questões resolvidas permanecem preservados.
+- O plano de seleção fica registrado na configuração da tarefa para auditoria. O IndexedDB e o schema Grafia 2.0.0 não foram alterados.
+
+### Compatibilidade e validação
+
+- Atividades comuns e tarefas antigas continuam no mesmo fluxo. Nenhuma questão, resposta ou pacote existente é sobrescrito.
+- O novo módulo estratégico foi adicionado ao cache offline e os identificadores de versão foram atualizados para 1.10.2.
+- Testes automatizados: 10/10 aprovados, cobrindo proporções por matéria, prioridade de assuntos, Inglês, preservação de textos-base, alternância, determinismo e totais de 45 a 180 questões.
+- Dificuldade e presença de recursos visuais são metas aproximadas, não estatísticas oficiais de distribuição do Inep. Sua realização depende da qualidade da classificação e da disponibilidade de questões no banco.
+
+## Atualização 1.10.1 — montagem flexível de provas ENEM
+
+- Adicionada a opção **Prova ENEM** em Montar atividades. A quantidade acompanha as áreas/matérias selecionadas: 45 por área, de 45 a 180 questões.
+- Linguagens + Ciências Humanas formam a tarefa do primeiro dia; Ciências da Natureza + Exatas formam a tarefa do segundo. Uma seleção com áreas de dias diferentes gera uma tarefa pendente por dia correspondente.
+- Quando a área completa de Linguagens é selecionada, a prova reserva cinco questões de Inglês e quarenta das demais matérias de Linguagens. Espanhol continua fora desta montagem.
+- Incluída a opção **Não repetir questões resolvidas**; quando marcada, questões com resposta completa registrada são excluídas, inclusive as respondidas em atividades pausadas ou ainda em andamento.
+- A montagem respeita os filtros atuais de áreas, matérias, assuntos e dificuldade. Questões discursivas, sem cinco alternativas válidas, sem gabarito válido ou com gabarito anulado ficam fora.
+- O cronômetro acompanha a estrutura de dois dias e é proporcional quando apenas uma área daquele dia é selecionada.
 
 ## Atualização 1.10.0 — desempenho, correção e atividades integradas
 

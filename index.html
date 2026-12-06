@@ -12,7 +12,7 @@
 <link href="./manifest.webmanifest" rel="manifest"/>
 <link href="./icons/icon-192.png" rel="icon" sizes="192x192"/>
 <link href="./icons/icon-192.png" rel="apple-touch-icon"/>
-<link href="./css/app.css?v=1.10.0" rel="stylesheet"/>
+<link href="./css/app.css?v=1.10.2" rel="stylesheet"/>
 <title>Grafia Questions</title>
 </head>
 <body>
@@ -104,6 +104,17 @@
 </div>
 <div class="field-block"><span class="field-title">Quantidade de questões</span><div class="choice-pills" id="questionAmount"><button class="selected" data-value="10" type="button">10</button><button data-value="15" type="button">15</button><button data-value="20" type="button">20</button><button data-value="30" type="button">30</button><button data-value="50" type="button">50</button><button data-value="custom" type="button">Personalizar</button></div><label class="custom-amount hidden" id="customAmountWrap"><span>Quantidade personalizada</span><input id="customAmount" max="500" min="1" type="number" value="12"/></label></div>
 <div class="field-block"><span class="field-title">Elegibilidade</span><label class="check-row"><input checked="" id="includeSolved" type="checkbox"/><span><b>Incluir questões já resolvidas</b></span></label></div>
+<section class="enem-builder-option" aria-label="Montar prova ENEM">
+  <div class="enem-builder-copy">
+    <div class="eyebrow">MODO DE PROVA</div>
+    <b>Prova ENEM</b>
+    <span>45 por área · histórico, assuntos, dificuldade e formatos</span>
+    <small id="enemExamAvailability">Linguagens: 0/45 · Ciências Humanas: 0/45 · Ciências da Natureza: 0/45 · Exatas: 0/45</small>
+    <small id="enemExamSummary">180 questões · 4 áreas</small>
+    <label class="check-row enem-repeat-option"><input checked="" id="enemExcludeSolved" type="checkbox"/><span><b>Não repetir questões resolvidas</b></span></label>
+  </div>
+  <button class="button secondary" id="createEnemExamTasks" type="button" disabled>Montar prova ↗</button>
+</section>
 </div>
 <div class="glass-card builder-card">
 <div class="card-heading"><div><div class="eyebrow">02 / EXPERIÊNCIA</div><h2>Correção</h2></div></div>
@@ -174,6 +185,6 @@
 </section>
 </div>
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
-<script src="./js/app.js?v=1.10.0" type="module"></script>
+<script src="./js/app.js?v=1.10.2" type="module"></script>
 </body>
 </html>
