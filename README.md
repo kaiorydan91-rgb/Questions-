@@ -1,6 +1,19 @@
-# Grafia Questions — versão 1.10.2
+# Grafia Questions — versão 1.10.3
 
-## Atualização 1.10.2 — seleção estratégica de provas ENEM
+## Atualização 1.10.3 — correção do montador de tarefas e modo ENEM compacto
+
+- Corrigido o clique nos filtros de área com tratamento de evento dedicado em fase de captura, atualizando seleção, disponibilidade e botão de criação imediatamente.
+- A criação de atividade comum continua usando os filtros, quantidade e preferências já existentes.
+- A prova ENEM agora é ativada por uma opção compacta ao lado de “Áreas de conhecimento”.
+- No modo ENEM, matérias, assuntos, dificuldade, quantidade, correção e cronômetro deixam de ser requisitos; basta marcar uma ou mais áreas e usar o botão principal.
+- A prova usa somente as áreas explicitamente marcadas, sem selecionar as quatro áreas quando nenhuma estiver selecionada.
+- São montadas 45 questões por área escolhida; dias diferentes continuam como tarefas separadas.
+- Questões já resolvidas ficam excluídas automaticamente no modo ENEM. O modo ignora filtros comuns de matéria/assunto/dificuldade para não reduzir a composição da prova.
+- O botão principal permanece visível no modo ENEM; os controles de configuração da atividade comum ficam ocultos enquanto o modo estiver ativo.
+- Schema 2.0.0, IndexedDB e dados locais mantidos.
+- Testes automatizados: 16/16 aprovados; sintaxe dos módulos e referências de assets verificadas.
+
+## Histórico da versão 1.10.2 — seleção estratégica de provas ENEM
 
 - Substituído o preenchimento aleatório por seleção determinística orientada por uma matriz estratégica. Com o mesmo banco, filtros e respostas registradas, a montagem gera a mesma seleção.
 - A composição por matéria usa pesos históricos de recorrência por área; dentro de cada matéria, os assuntos recebem metas proporcionais à frequência histórica e à prioridade temática disponível.

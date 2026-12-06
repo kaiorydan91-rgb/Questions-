@@ -12,7 +12,7 @@
 <link href="./manifest.webmanifest" rel="manifest"/>
 <link href="./icons/icon-192.png" rel="icon" sizes="192x192"/>
 <link href="./icons/icon-192.png" rel="apple-touch-icon"/>
-<link href="./css/app.css?v=1.10.2" rel="stylesheet"/>
+<link href="./css/app.css?v=1.10.3" rel="stylesheet"/>
 <title>Grafia Questions</title>
 </head>
 <body>
@@ -96,27 +96,22 @@
 <div class="glass-card builder-card">
 <div class="card-heading"><div><div class="eyebrow">01 / CONTEÚDO</div><h2>Conteúdo</h2></div></div>
 <div class="field-grid activity-content-filters">
-<div class="full-field"><span class="field-title">Áreas de conhecimento</span><div aria-label="Selecionar áreas de conhecimento" class="filter-chip-grid" id="activityAreaFilters"></div></div>
-<div class="full-field"><span class="field-title">Matérias</span><div aria-label="Selecionar matérias" class="filter-chip-grid subject-filter-grid" id="activitySubjectFilters"></div></div>
-<div class="full-field"><span class="field-title">Assuntos</span><div class="topic-picker-heading"><button aria-expanded="false" class="button secondary" id="toggleActivityTopicPicker" type="button">Selecionar assuntos</button><span class="fine-print" id="activityTopicSummary">Nenhum assunto selecionado</span></div><div class="topic-picker-panel hidden" id="activityTopicPicker"><label class="search-field topic-search"><span>⌕</span><input autocomplete="off" id="activityTopicSearch" maxlength="120" placeholder="Buscar ou digitar assunto…" type="search"/></label><div class="topic-choice-list" id="activityTopicList"></div></div><div class="selected-topic-list" id="selectedActivityTopics"></div></div>
-<label><span>Dificuldade</span><select id="activityDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label>
-<label><span>Estratégia</span><select id="activityStrategy"><option value="random">Aleatória</option><option value="balanced">Distribuição equilibrada</option><option value="weakness">Priorizar dificuldades</option><option value="review">Priorizar revisões pendentes</option></select></label>
+<div class="full-field">
+<div class="area-mode-heading"><span class="field-title">Áreas de conhecimento</span><label class="enem-mode-toggle" for="enemModeToggle"><input id="enemModeToggle" type="checkbox"/><span>Prova ENEM</span></label></div>
+<div aria-label="Selecionar áreas de conhecimento" class="filter-chip-grid" id="activityAreaFilters"></div>
+<small class="enem-mode-hint hidden" id="enemModeHint">Selecione as áreas. Cada área selecionada adiciona 45 questões; os dias são separados automaticamente.</small>
 </div>
-<div class="field-block"><span class="field-title">Quantidade de questões</span><div class="choice-pills" id="questionAmount"><button class="selected" data-value="10" type="button">10</button><button data-value="15" type="button">15</button><button data-value="20" type="button">20</button><button data-value="30" type="button">30</button><button data-value="50" type="button">50</button><button data-value="custom" type="button">Personalizar</button></div><label class="custom-amount hidden" id="customAmountWrap"><span>Quantidade personalizada</span><input id="customAmount" max="500" min="1" type="number" value="12"/></label></div>
-<div class="field-block"><span class="field-title">Elegibilidade</span><label class="check-row"><input checked="" id="includeSolved" type="checkbox"/><span><b>Incluir questões já resolvidas</b></span></label></div>
-<section class="enem-builder-option" aria-label="Montar prova ENEM">
-  <div class="enem-builder-copy">
-    <div class="eyebrow">MODO DE PROVA</div>
-    <b>Prova ENEM</b>
-    <span>45 por área · histórico, assuntos, dificuldade e formatos</span>
-    <small id="enemExamAvailability">Linguagens: 0/45 · Ciências Humanas: 0/45 · Ciências da Natureza: 0/45 · Exatas: 0/45</small>
-    <small id="enemExamSummary">180 questões · 4 áreas</small>
-    <label class="check-row enem-repeat-option"><input checked="" id="enemExcludeSolved" type="checkbox"/><span><b>Não repetir questões resolvidas</b></span></label>
-  </div>
-  <button class="button secondary" id="createEnemExamTasks" type="button" disabled>Montar prova ↗</button>
-</section>
+<div class="full-field" id="activitySubjectsField"><span class="field-title">Matérias</span><div aria-label="Selecionar matérias" class="filter-chip-grid subject-filter-grid" id="activitySubjectFilters"></div></div>
+<div class="full-field" id="activityTopicsField"><span class="field-title">Assuntos</span><div class="topic-picker-heading"><button aria-expanded="false" class="button secondary" id="toggleActivityTopicPicker" type="button">Selecionar assuntos</button><span class="fine-print" id="activityTopicSummary">Nenhum assunto selecionado</span></div><div class="topic-picker-panel hidden" id="activityTopicPicker"><label class="search-field topic-search"><span>⌕</span><input autocomplete="off" id="activityTopicSearch" maxlength="120" placeholder="Buscar ou digitar assunto…" type="search"/></label><div class="topic-choice-list" id="activityTopicList"></div></div><div class="selected-topic-list" id="selectedActivityTopics"></div></div>
+<label id="activityDifficultyField"><span>Dificuldade</span><select id="activityDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label>
+<label id="activityStrategyField"><span>Estratégia</span><select id="activityStrategy"><option value="random">Aleatória</option><option value="balanced">Distribuição equilibrada</option><option value="weakness">Priorizar dificuldades</option><option value="review">Priorizar revisões pendentes</option></select></label>
 </div>
-<div class="glass-card builder-card">
+<div class="field-block" id="activityAmountField"><span class="field-title">Quantidade de questões</span><div class="choice-pills" id="questionAmount"><button class="selected" data-value="10" type="button">10</button><button data-value="15" type="button">15</button><button data-value="20" type="button">20</button><button data-value="30" type="button">30</button><button data-value="50" type="button">50</button><button data-value="custom" type="button">Personalizar</button></div><label class="custom-amount hidden" id="customAmountWrap"><span>Quantidade personalizada</span><input id="customAmount" max="500" min="1" type="number" value="12"/></label></div>
+<div class="field-block" id="activityEligibilityField"><span class="field-title">Elegibilidade</span><label class="check-row"><input checked="" id="includeSolved" type="checkbox"/><span><b>Incluir questões já resolvidas</b></span></label></div>
+
+<div class="builder-footer"><div><span class="eyebrow">DISPONIBILIDADE</span><strong id="eligibleCount">0 questões elegíveis</strong><small id="eligibleHint"></small></div><button class="button primary" disabled="" id="createActivity" type="button">Criar atividade ↗</button></div>
+</div>
+<div class="glass-card builder-card" id="activityExperienceCard">
 <div class="card-heading"><div><div class="eyebrow">02 / EXPERIÊNCIA</div><h2>Correção</h2></div></div>
 <div class="setting-list">
 <label class="setting-row"><span><b>Momento da correção</b></span><select id="correctionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada X questões respondidas (automático)</option></select></label>
@@ -127,7 +122,6 @@
 <label class="setting-row" id="timerDurationRow"><span><b>Tempo disponível</b></span><input class="compact-number" disabled="" id="timerMinutes" max="600" min="1" type="number" value="90"/></label>
 <label class="setting-row"><span><b>Pontuação negativa</b></span><input class="switch-input" id="negativeScoring" type="checkbox"/></label>
 </div>
-<div class="builder-footer"><div><span class="eyebrow">DISPONIBILIDADE</span><strong id="eligibleCount">0 questões elegíveis</strong><small id="eligibleHint"></small></div><button class="button primary" disabled="" id="createActivity" type="button">Criar atividade ↗</button></div>
 </div>
 </div>
 <div class="glass-card empty-inline wide-empty" id="activityNoQuestions"><span class="empty-symbol">▦</span><b>Não há questões para montar uma atividade</b><button class="button secondary" data-action="open-import">Importar questões</button></div>
@@ -185,6 +179,6 @@
 </section>
 </div>
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
-<script src="./js/app.js?v=1.10.2" type="module"></script>
+<script src="./js/app.js?v=1.10.3" type="module"></script>
 </body>
 </html>
