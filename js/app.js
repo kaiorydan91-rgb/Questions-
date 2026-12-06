@@ -1,6 +1,7 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.0';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.0';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.0';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.3';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.3';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.3';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.3';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -40,6 +41,11 @@ const TOPIC_SUBJECTS = {
   'História do Brasil': ['História'], 'História Geral': ['História'], 'Filosofia': ['Filosofia'], 'Sociologia': ['Sociologia']
 };
 const SUBJECT_AREAS = Object.fromEntries(Object.entries(SUBJECTS).flatMap(([area, subjects]) => subjects.map(subject => [subject, area])));
+const ENEM_AREA_ORDER = ['Linguagens', 'Ciências Humanas', 'Ciências da Natureza', 'Exatas'];
+const ENEM_DAY_PLANS = [
+  { day: 1, areas: ['Linguagens', 'Ciências Humanas'], fullMinutes: 330 },
+  { day: 2, areas: ['Ciências da Natureza', 'Exatas'], fullMinutes: 300 }
+];
 const SUBJECT_ALIASES = {
   'lingua portuguesa': 'Português', 'linguagem portuguesa': 'Português',
   'portugues brasileiro': 'Português', 'portugues e literatura': 'Português',
@@ -710,6 +716,247 @@ function renderSavedActivities() {
   }).join('');
 }
 
+function resolvedQuestionIds() {
+  const questionByIdMap = new Map((state.data.questions || []).map(question => [String(question.id), question]));
+  return new Set((state.data.answers || [])
+    .filter(answer => {
+      const question = questionByIdMap.get(String(answer.questionId));
+      return Boolean(question?.type === 'multiple_choice' && responseIsComplete(question, answer.response));
+    })
+    .map(answer => String(answer.questionId)));
+}
+function selectedEnemAreas() {
+  // ENEM mode is area-driven: never infer areas from subjects or silently select all four.
+  return normalizeSelectedEnemAreas(state.activityFilters.areas, ENEM_AREA_ORDER);
+}
+function isCancelledEnemQuestion(question) {
+  const statusValues = [
+    question?.status, question?.answerStatus, question?.gabaritoStatus,
+    question?.answerState, question?.gabaritoState, question?.cancellationStatus
+  ].filter(value => value != null).map(value => normalizeSearch(value));
+  const cancelledStatus = statusValues.some(value => /anulad|cancelad|invalid/.test(value));
+  const explicitFlag = [
+    question?.cancelled, question?.canceled, question?.annulled,
+    question?.isCancelled, question?.isCanceled, question?.isAnnulled,
+    question?.answerCancelled, question?.gabaritoCancelled
+  ].some(value => value === true || value === 1 || value === 'true');
+  const answer = normalizeSearch(question?.answer);
+  return cancelledStatus || explicitFlag || ['anulada', 'anulado', 'cancelada', 'cancelado', 'nula', 'nulo'].includes(answer);
+}
+function isEnemEligibleQuestion(question) {
+  if (!question || question.type !== 'multiple_choice' || isCancelledEnemQuestion(question)) return false;
+  if (normalizeSearch(questionSubject(question)) === normalizeSearch('Espanhol')) return false;
+  const alternatives = question.alternatives && typeof question.alternatives === 'object' ? question.alternatives : {};
+  const keys = Object.keys(alternatives).map(key => String(key).trim().toUpperCase());
+  if (keys.length !== 5 || !['A', 'B', 'C', 'D', 'E'].every(key => keys.includes(key))) return false;
+  const answer = String(question.answer || '').trim().toUpperCase();
+  return keys.includes(answer);
+}
+function eligibleEnemQuestions(areas = selectedEnemAreas(), excludeSolved = true) {
+  // ENEM mode uses only the selected areas. Subject, topic, difficulty, amount and
+  // ordinary activity filters intentionally do not constrain a full exam.
+  const selected = new Set((areas || []).filter(area => ENEM_AREA_ORDER.includes(area)));
+  if (!selected.size) return [];
+  const answeredIds = excludeSolved ? resolvedQuestionIds() : new Set();
+  const candidates = (state.data.questions || []).filter(question =>
+    selected.has(questionArea(question)) &&
+    isEnemEligibleQuestion(question) &&
+    !answeredIds.has(String(question.id))
+  );
+  const eligible = keepOnlyCompleteTextBaseGroups(candidates, (state.data.questions || []).map(question => question.id));
+  const mixedAreaGroups = new Set();
+  for (const members of textBaseGroups(eligible).values()) {
+    const memberAreas = new Set(members.map(questionArea));
+    const languageBuckets = new Set(members.filter(question => questionArea(question) === 'Linguagens').map(question => normalizeSearch(questionSubject(question)) === normalizeSearch('Inglês') ? 'ingles' : 'outras-linguagens'));
+    if (memberAreas.size > 1 || languageBuckets.size > 1) members.forEach(question => mixedAreaGroups.add(String(question.id)));
+  }
+  return eligible.filter(question => !mixedAreaGroups.has(String(question.id)));
+}
+function selectExactEnemUnits(questions, target = 45) {
+  const units = buildQuestionUnits(questions).filter(unit => unit.questions.every(question => questionArea(question) === questionArea(unit.questions[0])));
+  const subjectBuckets = new Map();
+  for (const unit of units) {
+    const subject = questionSubject(unit.questions[0]) || questionArea(unit.questions[0]) || 'Outros';
+    if (!subjectBuckets.has(subject)) subjectBuckets.set(subject, []);
+    subjectBuckets.get(subject).push(unit);
+  }
+  const keys = randomize([...subjectBuckets.keys()]);
+  for (const key of keys) subjectBuckets.set(key, randomize(subjectBuckets.get(key)));
+  const orderedUnits = [];
+  let hasItems = true;
+  while (hasItems) {
+    hasItems = false;
+    for (const key of keys) {
+      const bucket = subjectBuckets.get(key);
+      if (bucket.length) { orderedUnits.push(bucket.shift()); hasItems = true; }
+    }
+  }
+  const combinations = Array(target + 1).fill(null);
+  combinations[0] = [];
+  for (const unit of orderedUnits) {
+    const size = unit.questions.length;
+    if (size > target) continue;
+    for (let total = target; total >= size; total--) {
+      if (combinations[total] === null && combinations[total - size] !== null) {
+        combinations[total] = [...combinations[total - size], unit];
+      }
+    }
+  }
+  return combinations[target];
+}
+function requiresEnemEnglishSplit() {
+  // The full Linguagens area in the ENEM contains five foreign-language items.
+  // Spanish is intentionally excluded in this personal bank, so the quota uses English.
+  if (state.activityFilters.areas.includes('Linguagens')) return true;
+  const selectedLanguageSubjects = state.activityFilters.subjects.filter(subject => SUBJECT_AREAS[subject] === 'Linguagens');
+  return selectedLanguageSubjects.includes('Inglês') && selectedLanguageSubjects.some(subject => subject !== 'Inglês');
+}
+function enemEnglishSplitCounts(questions) {
+  const languageQuestions = questions.filter(question => questionArea(question) === 'Linguagens');
+  return {
+    english: languageQuestions.filter(question => normalizeSearch(questionSubject(question)) === normalizeSearch('Inglês')).length,
+    other: languageQuestions.filter(question => normalizeSearch(questionSubject(question)) !== normalizeSearch('Inglês')).length
+  };
+}
+function renderEnemBuilder(availableQuestions = null) {
+  const button = $('#createActivity');
+  const modeToggle = $('#enemModeToggle');
+  if (!button || !modeToggle) return;
+  const enemMode = modeToggle.checked;
+  const standardFields = [
+    '#activitySubjectsField', '#activityTopicsField', '#activityDifficultyField',
+    '#activityStrategyField', '#activityAmountField', '#activityEligibilityField'
+  ];
+  standardFields.forEach(selector => $(selector)?.classList.toggle('hidden', enemMode));
+  $('#activityExperienceCard')?.classList.toggle('hidden', enemMode);
+  $('.activity-layout')?.classList.toggle('enem-mode-active', enemMode);
+  $('#enemModeHint')?.classList.toggle('hidden', !enemMode);
+
+  if (!enemMode) {
+    const count = availableQuestions?.length ?? eligibleQuestions().length;
+    button.textContent = 'Criar atividade ↗';
+    button.disabled = count === 0;
+    return;
+  }
+
+  const areas = selectedEnemAreas();
+  const pool = eligibleEnemQuestions(areas, true);
+  const counts = Object.fromEntries(areas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
+  const missing = areas.filter(area => counts[area] < 45);
+  const languageSplit = areas.includes('Linguagens') ? enemEnglishSplitCounts(pool) : null;
+  const languageMissing = Boolean(languageSplit && (languageSplit.english < 5 || languageSplit.other < 40));
+  const targetCount = areas.length * 45;
+  $('#eligibleCount').textContent = areas.length
+    ? `${targetCount} questões na prova · ${areas.length} ${areas.length === 1 ? 'área' : 'áreas'}`
+    : 'Selecione ao menos uma área';
+  const missingLabels = missing.map(area => `${area} ${counts[area] || 0}/45`);
+  if (languageMissing) missingLabels.push(`Linguagens: Inglês ${languageSplit.english}/5 e demais ${languageSplit.other}/40`);
+  $('#eligibleHint').textContent = !areas.length
+    ? 'A prova será montada somente com as áreas marcadas.'
+    : missingLabels.length
+      ? `Banco insuficiente: ${missingLabels.join(' · ')}`
+      : 'Distribuição estratégica pronta · questões resolvidas excluídas';
+  button.textContent = areas.length ? `Montar prova ENEM · ${targetCount} questões ↗` : 'Selecione as áreas';
+  button.disabled = !areas.length || missing.length > 0 || languageMissing;
+}
+async function createEnemExamTasks() {
+  const storedActivities = await getAll(state.db, 'activities');
+  state.data.activities = storedActivities;
+  const alreadyRunning = storedActivities.filter(item => item.status === 'running').sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+  if (alreadyRunning) {
+    state.currentActivity = alreadyRunning;
+    await loadActivityAnswers(alreadyRunning.id);
+    pageNavigate('activity');
+    startActivityTimer();
+    toast('Há uma atividade em andamento. Retome-a antes de criar outra.');
+    return;
+  }
+  const areas = selectedEnemAreas();
+  if (!areas.length) return toast('Selecione ao menos uma área para montar a prova ENEM.');
+  const excludeSolved = true;
+  const pool = eligibleEnemQuestions(areas, excludeSolved);
+  const counts = Object.fromEntries(areas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
+  const missing = areas.filter(area => counts[area] < 45);
+  const languageSplit = requiresEnemEnglishSplit() && areas.includes('Linguagens') ? enemEnglishSplitCounts(pool) : null;
+  const languageMissing = Boolean(languageSplit && (languageSplit.english < 5 || languageSplit.other < 40));
+  if (missing.length || languageMissing) {
+    const rows = areas.map(area => `<div class="enem-availability-row"><span>${escapeHTML(area)}</span><b>${counts[area]}/45</b></div>`).join('');
+    const languageInfo = languageSplit ? `<p>Distribuição de Linguagens: Inglês ${languageSplit.english}/5 · demais matérias ${languageSplit.other}/40.</p>` : '';
+    openModal('Banco insuficiente para esta prova', `<p>São necessárias 45 questões elegíveis por área selecionada. Nenhuma tarefa foi criada.</p><div class="enem-availability-list">${rows}</div>${languageInfo}<p class="fine-print">A prova considera apenas as áreas selecionadas e exclui questões já resolvidas. Questões de Espanhol, discursivas, sem cinco alternativas válidas ou com gabarito anulado não entram.</p>`, '<button class="button primary" data-action="close-modal">Fechar</button>', 'PROVA ENEM');
+    return;
+  }
+  const selectedByArea = new Map();
+  const strategyByArea = new Map();
+  const impossible = [];
+  const createStrategicPlan = (questions, target, area) => {
+    const selection = selectStrategicEnemUnits(buildQuestionUnits(questions), target, {
+      area, getSubject: questionSubject
+    });
+    if (!selection) return null;
+    return {
+      units: orderStrategicEnemUnits(selection.units, { area, getSubject: questionSubject }),
+      report: selection.report
+    };
+  };
+  for (const area of areas) {
+    const areaQuestions = pool.filter(question => questionArea(question) === area);
+    let selectedUnits = null;
+    let reports = [];
+    if (area === 'Linguagens' && requiresEnemEnglishSplit()) {
+      const english = areaQuestions.filter(question => normalizeSearch(questionSubject(question)) === normalizeSearch('Inglês'));
+      const other = areaQuestions.filter(question => normalizeSearch(questionSubject(question)) !== normalizeSearch('Inglês'));
+      const englishPlan = createStrategicPlan(english, 5, area);
+      const otherPlan = createStrategicPlan(other, 40, area);
+      if (englishPlan && otherPlan) {
+        selectedUnits = [...englishPlan.units, ...otherPlan.units];
+        reports = [englishPlan.report, otherPlan.report];
+      }
+    } else {
+      const plan = createStrategicPlan(areaQuestions, 45, area);
+      if (plan) {
+        selectedUnits = plan.units;
+        reports = [plan.report];
+      }
+    }
+    if (!selectedUnits) impossible.push(area);
+    else {
+      selectedByArea.set(area, flattenQuestionUnits(selectedUnits).map(question => question.id));
+      strategyByArea.set(area, reports);
+    }
+  }
+  if (impossible.length) {
+    openModal('Não foi possível fechar a distribuição', `<p>Há pelo menos 45 questões em algumas áreas, mas os grupos de texto-base compartilhado impedem fechar exatamente 45 em: <b>${impossible.map(escapeHTML).join(', ')}</b>.</p><p class="fine-print">Nenhuma tarefa foi criada. Os grupos de texto-base foram preservados sem divisão.</p>`, '<button class="button primary" data-action="close-modal">Fechar</button>', 'PROVA ENEM');
+    return;
+  }
+  const examId = makeId('enem');
+  const stamp = nowISO();
+  const tasks = [];
+  for (const plan of ENEM_DAY_PLANS) {
+    const dayAreas = plan.areas.filter(area => areas.includes(area));
+    if (!dayAreas.length) continue;
+    const ids = orderQuestionIdsWithTextBaseGroups(dayAreas.flatMap(area => selectedByArea.get(area) || []), state.data.questions);
+    const questionCount = dayAreas.length * 45;
+    const timerMinutes = Math.round(plan.fullMinutes * dayAreas.length / 2);
+    tasks.push({
+      id: makeId('activity'), title: `Prova ENEM · ${plan.day}º dia`, questionIds: ids,
+      status: 'pending', createdAt: stamp,
+      source: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas },
+      config: normalizeActivityConfig({
+        ...DEFAULT_ACTIVITY_CONFIG,
+        correctionMode: 'end', commentMode: 'available', navigationMode: 'free',
+        timerEnabled: true, timerMinutes, negativeScoring: false, strategy: 'enem-strategic',
+        exam: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, questionCount, excludeSolved, strategyVersion: ENEM_STRATEGY_VERSION, strategyReport: dayAreas.map(area => ({ area, segments: strategyByArea.get(area) || [] })) }
+      }),
+      schemaVersion: 1
+    });
+  }
+  for (const task of tasks) await putRecord(state.db, 'activities', task);
+  await refreshData();
+  pageNavigate('activity');
+  const total = areas.length * 45;
+  toast(`Prova ENEM criada: ${total} questões em ${tasks.length} ${tasks.length === 1 ? 'dia' : 'dias'}.`);
+}
+
 function renderActivityBuilder() {
   renderPendingTasks();
   renderSavedActivities();
@@ -742,6 +989,7 @@ function renderActivityBuilder() {
   $('#correctionIntervalRow')?.classList.toggle('hidden', correctionMode !== 'interval');
   $('#timerMinutes').disabled = !$('#timerEnabled').checked;
   $('#timerDurationRow').style.opacity = $('#timerEnabled').checked ? '1' : '.55';
+  renderEnemBuilder();
 }
 function toggleActivityTopic(value, checked = null) {
   const topic = String(value || '').trim();
@@ -801,6 +1049,7 @@ function renderEligibleActivityCount() {
   $('#eligibleCount').textContent = `${available.length} ${available.length === 1 ? 'questão elegível' : 'questões elegíveis'}`;
   $('#eligibleHint').textContent = '';
   $('#createActivity').disabled = available.length === 0;
+  renderEnemBuilder(available);
 }
 
 function getQuestionAmount(availableCount) {
@@ -1407,12 +1656,25 @@ async function renderSession() {
   const questionIndex = new Map(displayQuestions.map((q,index)=>[q.id,index]));
   const config = normalizeActivityConfig(activity.config || {});
   const answered = displayQuestions.filter(q => answerCount(q.id)).length;
-  const cardsHtml = units.map(unit => unit.questions.map((q,localIndex) => {
-    const index = questionIndex.get(q.id) ?? 0;
-    const base = unit.textBaseId ? textBaseById(unit.textBaseId) : null;
-    return renderActivityQuestionCard(q, index, { textBase: base, baseQuestions: unit.questions, showBase: Boolean(base && localIndex === 0) });
-  }).join('')).join('');
-  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><h3>Navegação</h3><div class="exam-number-grid" id="examNumberGrid">${displayQuestions.map((q,index) => { const answer = state.activityAnswers.get(q.id); const navAnswer = navigationResponseLabel(q, answer?.response); return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`; }).join('')}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
+  let previousExamArea = '';
+  const cardsHtml = units.map(unit => {
+    const area = config.exam?.type === 'enem' ? questionArea(unit.questions[0]) : '';
+    const areaHeading = area && area !== previousExamArea ? `<div class="enem-area-divider"><span>${escapeHTML(area)}</span><small>45 questões</small></div>` : '';
+    if (area) previousExamArea = area;
+    const cards = unit.questions.map((q,localIndex) => {
+      const index = questionIndex.get(q.id) ?? 0;
+      const base = unit.textBaseId ? textBaseById(unit.textBaseId) : null;
+      return renderActivityQuestionCard(q, index, { textBase: base, baseQuestions: unit.questions, showBase: Boolean(base && localIndex === 0) });
+    }).join('');
+    return areaHeading + cards;
+  }).join('');
+  const examMeta = config.exam?.type === 'enem' ? ` · ${config.exam.day}º dia/2 · ${escapeHTML((config.exam.areas || []).join(' + '))}` : '';
+  const numberGridHtml = displayQuestions.map((q,index) => {
+    const answer = state.activityAnswers.get(q.id);
+    const navAnswer = navigationResponseLabel(q, answer?.response);
+    return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
+  }).join('');
+  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões${examMeta} · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><h3>Navegação</h3><div class="exam-number-grid" id="examNumberGrid">${numberGridHtml}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
   $('#activitySession').innerHTML = html;
   $('.activity-layout').classList.add('hidden');
@@ -2268,7 +2530,7 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.0</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.3</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
   <section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small></small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div></section>
   <div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade personalizada</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div>
@@ -2373,12 +2635,20 @@ async function saveImportTask(resolveNow=false) {
   await createPendingTaskFromIds(ids,title,source,{...config,strategy:`package-${strategy}`});
 }
 function renderPendingTasks() {
-  const pending=state.data.activities.filter(item=>item.status==='pending').sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
-  const section=$('#pendingTaskSection'); if(!section) return;
-  section.classList.toggle('hidden',pending.length===0 || state.currentActivity?.status==='running');
-  $('#pendingTaskCount').textContent=String(pending.length);
-  $('#pendingTaskEmpty').classList.toggle('hidden',pending.length>0);
-  $('#pendingTaskList').innerHTML=pending.map(task=>`<article class="pending-task-item"><div><div class="activity-title-line"><b>${escapeHTML(task.title || 'Tarefa sem título')}</b><button class="icon-action activity-rename-button" data-action="edit-activity-title" data-id="${safeAttr(task.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><small>${task.questionIds.length} questões · Criada em ${formatDate(task.createdAt,true)}</small><small>${escapeHTML(task.source?.type==='package'?'Origem: pacote importado':task.source?.type==='packages'?'Origem: seleção de pacotes':'Origem: recomendações de estudo')}</small></div><div class="inline-actions"><button class="button small primary" data-action="start-pending-task" data-id="${safeAttr(task.id)}">Resolver</button><button class="button small secondary" data-action="delete-pending-task" data-id="${safeAttr(task.id)}">Excluir</button></div></article>`).join('');
+  const pending = state.data.activities.filter(item => item.status === 'pending').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const section = $('#pendingTaskSection');
+  if (!section) return;
+  section.classList.toggle('hidden', pending.length === 0 || state.currentActivity?.status === 'running');
+  $('#pendingTaskCount').textContent = String(pending.length);
+  $('#pendingTaskEmpty').classList.toggle('hidden', pending.length > 0);
+  $('#pendingTaskList').innerHTML = pending.map(task => {
+    const sourceLabel = task.source?.type === 'enem'
+      ? `Origem: prova ENEM · ${task.source.day}º dia${(task.source.areas || []).length ? ` · ${(task.source.areas || []).join(' + ')}` : ''}`
+      : task.source?.type === 'package' ? 'Origem: pacote importado'
+      : task.source?.type === 'packages' ? 'Origem: seleção de pacotes'
+      : 'Origem: recomendações de estudo';
+    return `<article class="pending-task-item"><div><div class="activity-title-line"><b>${escapeHTML(task.title || 'Tarefa sem título')}</b><button class="icon-action activity-rename-button" data-action="edit-activity-title" data-id="${safeAttr(task.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><small>${task.questionIds.length} questões · Criada em ${formatDate(task.createdAt, true)}</small><small>${escapeHTML(sourceLabel)}</small></div><div class="inline-actions"><button class="button small primary" data-action="start-pending-task" data-id="${safeAttr(task.id)}">Resolver</button><button class="button small secondary" data-action="delete-pending-task" data-id="${safeAttr(task.id)}">Excluir</button></div></article>`;
+  }).join('');
 }
 async function createPendingTaskFromIds(ids,title,source={type:'manual'}, config=null) {
   const validIds=orderQuestionIdsWithTextBaseGroups(ids, state.data.questions); if(!validIds.length) return toast('Nenhuma questão disponível para criar a tarefa.');
@@ -2574,7 +2844,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.10.0', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.10.3', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3207,7 +3477,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  await setSetting(state.db, 'appVersion', '1.10.0');
+  await setSetting(state.db, 'appVersion', '1.10.3');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -3461,13 +3731,25 @@ async function toggleDimmedOption(questionId, option) {
   }
 }
 
+// Capture area-filter clicks before any page-level handler can swallow them.
+document.addEventListener('click', event => {
+  const chip = event.target.closest?.('#activityAreaFilters [data-activity-area]');
+  if (!chip) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const area = chip.dataset.activityArea;
+  const selected = state.activityFilters.areas || [];
+  state.activityFilters.areas = selected.includes(area)
+    ? selected.filter(item => item !== area)
+    : [...selected, area];
+  renderActivityBuilder();
+}, true);
+
 // Event delegation keeps the interface small and allows pages to be redrawn safely.
 document.addEventListener('click', async event => {
   if (event.target.closest('#toggleActivityTopicPicker')) { state.activityTopicPickerOpen = !state.activityTopicPickerOpen; renderActivityBuilder(); return; }
   const saveTopicButton = event.target.closest('[data-save-activity-topic]');
   if (saveTopicButton) { saveCustomActivityTopic(saveTopicButton.dataset.saveActivityTopic).catch(error => { console.error(error); toast('Não foi possível salvar o assunto.'); }); return; }
-  const areaChip = event.target.closest('[data-activity-area]');
-  if (areaChip) { const value = areaChip.dataset.activityArea; state.activityFilters.areas = state.activityFilters.areas.includes(value) ? state.activityFilters.areas.filter(item => item !== value) : [...state.activityFilters.areas, value]; renderActivityBuilder(); return; }
   const subjectChip = event.target.closest('[data-activity-subject]');
   if (subjectChip) { const value = subjectChip.dataset.activitySubject; state.activityFilters.subjects = state.activityFilters.subjects.includes(value) ? state.activityFilters.subjects.filter(item => item !== value) : [...state.activityFilters.subjects, value]; renderActivityBuilder(); return; }
   const removeTopic = event.target.closest('[data-remove-activity-topic]');
@@ -3848,7 +4130,7 @@ document.addEventListener('change', async event => {
   if (target.id === 'restoreFile' && target.files?.[0]) { await beginRestore(target.files[0]); target.value = ''; return; }
   if (target.id === 'filterArea') { state.bankPage=1; fillSubjectSelect($('#filterSubject'), target.value); renderBank(); }
   if (target.id === 'filterSubject' || target.id === 'filterDifficulty' || target.id === 'filterType' || target.id === 'onlyFavorites') { state.bankPage=1; renderBank(); }
-  if (target.id === 'activityDifficulty' || target.id === 'includeSolved') renderActivityBuilder();
+  if (target.id === 'activityDifficulty' || target.id === 'includeSolved' || target.id === 'enemModeToggle') renderActivityBuilder();
   if (target.id === 'timerEnabled') renderActivityBuilder();
   if (target.id === 'correctionMode') {
     $('#correctionIntervalRow')?.classList.toggle('hidden', target.value !== 'interval');
@@ -3863,7 +4145,7 @@ document.addEventListener('input', event => {
   if(event.target.id==='packageTaskTitle' && state.importTaskDraft) return;
   if(['packageTaskQuantity','packageCorrectionInterval','packageTimerMinutes'].includes(event.target.id) && state.importTaskDraft) renderImportTaskBuilder();
   if (event.target.id === 'bankSearch') { state.bankPage=1; clearTimeout(bankSearchTimer); bankSearchTimer = setTimeout(() => { if (state.page === 'bank') renderBank(); }, 110); }
-  if (event.target.id === 'activityTopicSearch') { state.activityTopicSearch = event.target.value; renderActivityTopicList(); }
+  if (event.target.id === 'activityTopicSearch') { state.activityTopicSearch = event.target.value; renderActivityTopicList(); renderEnemBuilder(); }
 });
 document.addEventListener('keydown', event => {
   if (event.target.id === 'activityTopicSearch' && event.key === 'Enter') {
@@ -3913,7 +4195,13 @@ document.addEventListener('click', event => {
   if (event.target.id === 'clearFilters') {
     state.bankPage=1; $('#bankSearch').value=''; $('#filterArea').value=''; fillSubjectSelect($('#filterSubject')); $('#filterSubject').value=''; $('#filterDifficulty').value=''; $('#filterType').value=''; $('#onlyFavorites').checked=false; renderBank();
   }
-  if (event.target.id === 'createActivity') makeActivity();
+  if (event.target.closest?.('#createActivity')) {
+    if ($('#enemModeToggle')?.checked) {
+      createEnemExamTasks().catch(error => { console.error('Falha ao montar prova ENEM:', error); toast('Não foi possível montar a prova ENEM.'); });
+    } else {
+      makeActivity().catch(error => { console.error('Falha ao criar atividade:', error); toast('Não foi possível criar a atividade.'); });
+    }
+  }
   if (event.target.id === 'analyzeImport') analyzeImport();
   if (event.target.id === 'persistStorage') requestPersistentStorage();
 });
@@ -3936,7 +4224,7 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    await setSetting(state.db, 'appVersion', '1.10.0');
+    await setSetting(state.db, 'appVersion', '1.10.3');
     await refreshData(false);
     await cleanupPreviouslyDeletedPackages();
     await refreshData();
@@ -3946,7 +4234,7 @@ async function initialize() {
       await loadActivityAnswers(running.id);
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.10.0',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.10.3',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
