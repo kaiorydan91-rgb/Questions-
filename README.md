@@ -1,4 +1,19 @@
-# Grafia Questions — versão 1.10.3
+# Grafia Questions — versão 1.10.4
+
+## Atualização 1.10.4 — auditoria de desempenho e correções gerais
+
+- A limpeza de pacotes órfãos, que precisava consultar o histórico antigo de alterações, deixou de bloquear a primeira renderização: agora é executada uma única vez durante o tempo ocioso do navegador. A tela de uma prova em andamento não é substituída durante essa rotina.
+- A migração de atividades antigas também passou a ser marcada como concluída, evitando reler e comparar todo o histórico de tarefas em cada abertura.
+- Corrigido o carregamento duplicado das respostas quando o site reabre com uma atividade em andamento.
+- O descarte de uma atividade usa as respostas já carregadas em memória, evitando reler toda a store de respostas.
+- A tela de desempenho e a lista de atividades pausadas agora agrupam respostas por atividade em uma passagem, em vez de filtrar o histórico inteiro repetidamente para cada atividade.
+- A navegação de provas longas usa `IntersectionObserver` em navegadores modernos; a pintura dos cartões fora da área visível é adiada com `content-visibility`.
+- A revisão de resultados agrupa questões por texto-base antes de renderizar, evitando buscas repetidas dentro do laço de questões.
+- A elegibilidade de atividades comuns combina filtros de área e matéria por interseção, impedindo que a seleção de uma matéria inclua questões de outra área.
+- Corrigida a referência de versão das dependências do importador em segundo plano; o worker agora usa os módulos 1.10.4, alinhados ao restante do site.
+- O histórico incremental do banco consulta apenas registros posteriores ao checkpoint salvo. A versão registrada no banco não é rebaixada durante a inicialização.
+- Schema Grafia 2.0.0, versão do IndexedDB e dados existentes preservados.
+- Validação automatizada: 32/32 testes aprovados; sintaxe JavaScript, referências locais, IDs HTML e manifesto verificados.
 
 ## Atualização 1.10.3 — correção do montador de tarefas e modo ENEM compacto
 
