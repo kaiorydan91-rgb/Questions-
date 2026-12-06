@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectStrategicEnemUnits, orderStrategicEnemUnits } from '../js/enem-strategy.js';
+import { selectStrategicEnemUnits, orderStrategicEnemUnits, normalizeSelectedEnemAreas } from '../js/enem-strategy.js';
 
 const subjectFor = question => question.subject;
 let sequence = 0;
@@ -181,4 +181,12 @@ test('assuntos fora do perfil continuam elegíveis e aparecem individualmente no
   assert.equal(plan.report.selected, 45);
   assert.ok(Object.keys(plan.report.topics).some(topic => topic === 'Cartografia Avançada'));
   assert.ok(Object.keys(plan.report.topics).some(topic => topic === 'Movimentos Sociais'));
+});
+
+
+test('prova ENEM usa somente as áreas marcadas e não seleciona todas automaticamente', () => {
+  const order = ['Linguagens', 'Ciências Humanas', 'Ciências da Natureza', 'Exatas'];
+  assert.deepEqual(normalizeSelectedEnemAreas([], order), []);
+  assert.deepEqual(normalizeSelectedEnemAreas(['Ciências Humanas'], order), ['Ciências Humanas']);
+  assert.deepEqual(normalizeSelectedEnemAreas(['Exatas', 'Linguagens'], order), ['Linguagens', 'Exatas']);
 });
