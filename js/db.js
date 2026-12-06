@@ -78,10 +78,6 @@ async function ensureInitialSettings(db) {
   const currentReq = store.get('databaseId');
   currentReq.onsuccess = () => {
     if (!currentReq.result) store.put({ key: 'databaseId', value: crypto.randomUUID() });
-    const versionReq = store.get('appVersion');
-    versionReq.onsuccess = () => {
-      if (versionReq.result?.value !== '1.9.2') store.put({ key: 'appVersion', value: '1.9.2' });
-    };
   };
   await done;
 }
@@ -106,10 +102,20 @@ export async function getAllStoresSnapshot(db, storeNames) {
 export async function getChangesSnapshot(db, afterSequence = 0) {
   const tx = db.transaction('changes', 'readonly');
   const done = transactionDone(tx);
-  const changes = await requestPromise(tx.objectStore('changes').getAll());
+  const store = tx.objectStore('changes');
+  const after = Math.max(0, Number(afterSequence) || 0);
+  const range = after > 0 ? IDBKeyRange.lowerBound(after, true) : undefined;
+  // Ask IndexedDB for only the changes after the saved checkpoint. Previously
+  // every incremental export copied the entire journal into memory first.
+  const changesPromise = requestPromise(store.getAll(range));
+  const checkpointPromise = new Promise((resolve, reject) => {
+    const request = store.openCursor(null, 'prev');
+    request.onsuccess = () => resolve(Number(request.result?.key) || 0);
+    request.onerror = () => reject(request.error || new Error('Falha ao consultar o checkpoint do histórico.'));
+  });
+  const [changes, checkpointSeq] = await Promise.all([changesPromise, checkpointPromise]);
   await done;
-  const checkpointSeq = changes.reduce((max, item) => Math.max(max, Number(item.seq) || 0), 0);
-  return { changes: changes.filter(item => (Number(item.seq) || 0) > Number(afterSequence || 0)), checkpointSeq };
+  return { changes, checkpointSeq };
 }
 
 export async function getOne(db, storeName, id) {

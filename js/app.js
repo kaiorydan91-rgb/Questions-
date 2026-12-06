@@ -1,7 +1,7 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.3';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.3';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.3';
-import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.3';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.4';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.4';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.4';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.4';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -28,6 +28,8 @@ const questionSearchCache = new WeakMap();
 let activityNavigationFrame = null;
 let activityNavigationScrollHandler = null;
 let activityNavigationResizeHandler = null;
+let activityQuestionObserver = null;
+let activeNavigationQuestionId = null;
 const SUBJECTS = {
   'Linguagens': ['Português', 'Literatura', 'Inglês', 'Espanhol', 'Artes', 'Educação Física'],
   'Ciências Humanas': ['História', 'Geografia', 'Filosofia', 'Sociologia'],
@@ -420,9 +422,13 @@ function renderHome() {
   $('#homeActivityCount').textContent = activities.length.toLocaleString('pt-BR');
   $('#homeAccuracy').textContent = answered.length ? `${Math.round(correct / answered.length * 100)}%` : '—';
   $('#areaQuestionTotal').textContent = `${questions.length} ${questions.length === 1 ? 'questão' : 'questões'}`;
+  const areaCounts = new Map(ENEM_AREA_ORDER.map(area => [area, 0]));
+  for (const question of questions) {
+    const area = questionArea(question);
+    if (areaCounts.has(area)) areaCounts.set(area, areaCounts.get(area) + 1);
+  }
   $$('#homeAreas .area-card').forEach(card => {
-    const area = card.dataset.filterArea;
-    card.querySelector('strong').textContent = questions.filter(q => questionArea(q) === area).length;
+    card.querySelector('strong').textContent = areaCounts.get(card.dataset.filterArea) || 0;
   });
   if (!answered.length) {
     $('#homePerformance').classList.remove('hidden');
@@ -597,7 +603,9 @@ function eligibleQuestions() {
   const answeredIds = new Set(state.data.answers.filter(a => completedActivityIds.has(a.activityId) && a.response !== '' && a.response != null && a.isCorrect != null).map(a => a.questionId));
   const dueIds = new Set(state.data.reviews.filter(r => r.status !== 'completed' && Date.parse(r.dueAt) <= Date.now()).map(r => r.questionId));
   const filtered = state.data.questions.filter(q => {
-    const contentMatch = !hasContentFilters || areas.includes(questionArea(q)) || subjects.includes(questionSubject(q));
+    const areaMatch = !areas.length || areas.includes(questionArea(q));
+    const subjectMatch = !subjects.length || subjects.includes(questionSubject(q));
+    const contentMatch = !hasContentFilters || (areaMatch && subjectMatch);
     const questionTopics = topicValues(q).map(normalizeSearch);
     const topicMatch = !normalizedTopics.length || normalizedTopics.some(topic => questionTopics.some(value => value.includes(topic)));
     return contentMatch && topicMatch && (!difficulty || q.difficulty === difficulty) && (includeSolved || !answeredIds.has(q.id));
@@ -699,9 +707,14 @@ function renderSavedActivities() {
     .sort((a, b) => Date.parse(b.pausedAt || b.updatedAt || b.createdAt) - Date.parse(a.pausedAt || a.updatedAt || a.createdAt));
   section.classList.toggle('hidden', saved.length === 0);
   $('#savedActivitiesCount').textContent = String(saved.length);
+  const answersByActivity = new Map();
+  for (const answer of state.data.answers) {
+    if (!answersByActivity.has(answer.activityId)) answersByActivity.set(answer.activityId, new Map());
+    answersByActivity.get(answer.activityId).set(answer.questionId, answer);
+  }
   $('#savedActivitiesList').innerHTML = saved.map(activity => {
     const questions = (activity.questionIds || []).map(questionById).filter(Boolean);
-    const answersByQuestion = new Map(state.data.answers.filter(answer => answer.activityId === activity.id).map(answer => [answer.questionId, answer]));
+    const answersByQuestion = answersByActivity.get(activity.id) || new Map();
     const answered = questions.filter(question => responseIsComplete(question, answersByQuestion.get(question.id)?.response)).length;
     const partial = questions.filter(question => {
       const response = answersByQuestion.get(question.id)?.response;
@@ -716,14 +729,19 @@ function renderSavedActivities() {
   }).join('');
 }
 
+let resolvedQuestionCache = { questions: null, answers: null, ids: new Set() };
 function resolvedQuestionIds() {
+  if (resolvedQuestionCache.questions === state.data.questions && resolvedQuestionCache.answers === state.data.answers) {
+    return resolvedQuestionCache.ids;
+  }
   const questionByIdMap = new Map((state.data.questions || []).map(question => [String(question.id), question]));
-  return new Set((state.data.answers || [])
-    .filter(answer => {
-      const question = questionByIdMap.get(String(answer.questionId));
-      return Boolean(question?.type === 'multiple_choice' && responseIsComplete(question, answer.response));
-    })
-    .map(answer => String(answer.questionId)));
+  const ids = new Set();
+  for (const answer of state.data.answers || []) {
+    const question = questionByIdMap.get(String(answer.questionId));
+    if (question?.type === 'multiple_choice' && responseIsComplete(question, answer.response)) ids.add(String(answer.questionId));
+  }
+  resolvedQuestionCache = { questions: state.data.questions, answers: state.data.answers, ids };
+  return ids;
 }
 function selectedEnemAreas() {
   // ENEM mode is area-driven: never infer areas from subjects or silently select all four.
@@ -989,7 +1007,7 @@ function renderActivityBuilder() {
   $('#correctionIntervalRow')?.classList.toggle('hidden', correctionMode !== 'interval');
   $('#timerMinutes').disabled = !$('#timerEnabled').checked;
   $('#timerDurationRow').style.opacity = $('#timerEnabled').checked ? '1' : '.55';
-  renderEnemBuilder();
+  renderEnemBuilder(available);
 }
 function toggleActivityTopic(value, checked = null) {
   const topic = String(value || '').trim();
@@ -1132,6 +1150,7 @@ async function loadActivityAnswers(activityId) {
 }
 function syncAnswerCache(record) {
   state.activityAnswers.set(record.questionId, record);
+  resolvedQuestionCache.answers = null;
   if (answerMapSource !== state.data.answers) {
     answerMapSource = state.data.answers;
     answerByIdMap = new Map(answerMapSource.map(answer => [answer.id, answer]));
@@ -1564,31 +1583,42 @@ function keepNavigationItemVisible(button, behavior = 'smooth') {
     grid.scrollTo({ top: nextTop, behavior });
   }
 }
-function syncActivityNavigationFromScroll() {
-  activityNavigationFrame = null;
-  if (!state.currentActivity || state.currentActivity.status !== 'running' || state.page !== 'activity') return;
-  const cards = $$('[data-question-card]');
-  if (!cards.length) return;
-  const anchor = Math.min(Math.max(110, window.innerHeight * .24), 230);
-  let activeCard = cards.find(card => {
-    const rect = card.getBoundingClientRect();
-    return rect.bottom > anchor && rect.top < window.innerHeight;
-  });
-  if (!activeCard) activeCard = cards.find(card => card.getBoundingClientRect().bottom > 0) || cards[cards.length - 1];
-  const questionId = activeCard?.dataset.questionCard;
-  if (!questionId) return;
-  $$('.exam-number.current').forEach(button => button.classList.remove('current'));
+function setCurrentActivityNavigationQuestion(questionId) {
+  if (!questionId || questionId === activeNavigationQuestionId) return;
+  activeNavigationQuestionId = questionId;
+  const previous = $('.exam-number.current');
+  previous?.classList.remove('current');
   const button = document.querySelector(`.exam-number[data-jump="${CSS.escape(questionId)}"]`);
   if (button) {
     button.classList.add('current');
     keepNavigationItemVisible(button, 'auto');
   }
 }
+function syncActivityNavigationFromScroll() {
+  activityNavigationFrame = null;
+  if (!state.currentActivity || state.currentActivity.status !== 'running' || state.page !== 'activity') return;
+  const cards = $$('[data-question-card]');
+  if (!cards.length) return;
+  const anchor = Math.min(Math.max(110, window.innerHeight * .24), 230);
+  let activeCard = null;
+  let bestDistance = Infinity;
+  for (const card of cards) {
+    const rect = card.getBoundingClientRect();
+    if (rect.bottom <= anchor || rect.top >= window.innerHeight) continue;
+    const distance = Math.abs(rect.top - anchor);
+    if (distance < bestDistance) { bestDistance = distance; activeCard = card; }
+  }
+  if (!activeCard) return;
+  setCurrentActivityNavigationQuestion(activeCard.dataset.questionCard);
+}
 function scheduleActivityNavigationSync() {
   if (activityNavigationFrame != null) return;
   activityNavigationFrame = requestAnimationFrame(syncActivityNavigationFromScroll);
 }
 function unbindActivityNavigationSync() {
+  if (activityQuestionObserver) activityQuestionObserver.disconnect();
+  activityQuestionObserver = null;
+  activeNavigationQuestionId = null;
   if (activityNavigationScrollHandler) window.removeEventListener('scroll', activityNavigationScrollHandler);
   if (activityNavigationResizeHandler) window.removeEventListener('resize', activityNavigationResizeHandler);
   activityNavigationScrollHandler = null;
@@ -1598,6 +1628,20 @@ function unbindActivityNavigationSync() {
 }
 function bindActivityNavigationSync() {
   unbindActivityNavigationSync();
+  const cards = $$('[data-question-card]');
+  if (!cards.length) return;
+  if ('IntersectionObserver' in window) {
+    activityQuestionObserver = new IntersectionObserver(entries => {
+      const visible = entries.filter(entry => entry.isIntersecting);
+      if (!visible.length) return;
+      const anchor = Math.min(Math.max(110, window.innerHeight * .24), 230);
+      visible.sort((a, b) => Math.abs(a.boundingClientRect.top - anchor) - Math.abs(b.boundingClientRect.top - anchor));
+      setCurrentActivityNavigationQuestion(visible[0].target.dataset.questionCard);
+    }, { root: null, rootMargin: '-22% 0px -68% 0px', threshold: 0 });
+    cards.forEach(card => activityQuestionObserver.observe(card));
+    return;
+  }
+  // Fallback for older browsers only; modern browsers use the observer above.
   activityNavigationScrollHandler = scheduleActivityNavigationSync;
   activityNavigationResizeHandler = scheduleActivityNavigationSync;
   window.addEventListener('scroll', activityNavigationScrollHandler, { passive: true });
@@ -1934,6 +1978,12 @@ async function renderResult(activity) {
   const resultBreakdown = `<section class="glass-card result-breakdown"><div class="eyebrow">DIAGNÓSTICO DA ATIVIDADE</div><div class="result-breakdown-grid"><div><h3>Por matéria</h3>${renderResultBreakdown(question=>questionSubject(question)||questionArea(question))}</div><div><h3>Por dificuldade</h3>${renderResultBreakdown(question=>question.difficulty||'Sem nível')}</div></div></section>`;
   const resultConfig = normalizeActivityConfig({ ...(activity.config || {}), correctionMode: 'end' });
   const renderedResultTextBases = new Set();
+  const questionsByTextBase = new Map();
+  for (const question of questions) {
+    if (!question.textBaseId) continue;
+    if (!questionsByTextBase.has(question.textBaseId)) questionsByTextBase.set(question.textBaseId, []);
+    questionsByTextBase.get(question.textBaseId).push(question);
+  }
   $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div><button class="button secondary" data-action="new-activity">Nova atividade</button></div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos em ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.correct ?? 0}</strong><span>acertos</span></div><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div>${activity.config?.negativeScoring ? `<div class="result-score-note">Pontuação líquida: ${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</div>` : ''}</article>${resultBreakdown}<div class="result-review-heading"><div class="eyebrow">REVISÃO DAS RESPOSTAS</div><h2>Questões e correções</h2></div><div>${questions.map((q,index) => {
     const answer = state.activityAnswers.get(q.id) || { id: `${activity.id}::${q.id}`, response: '', correctionReleased: true };
     const textBase = textBaseById(q.textBaseId);
@@ -1941,7 +1991,7 @@ async function renderResult(activity) {
     if (showTextBase) renderedResultTextBases.add(q.textBaseId);
     const finalAnswer = { ...answer, correctionReleased: true, isCorrect: responseIsComplete(q, answer.response) ? responseIsCorrect(q, answer.response) : null };
     const readonlyConfig = { ...resultConfig, correctionMode: 'immediate' };
-    return `<article class="result-question" data-result-question="${safeAttr(q.id)}">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questions.filter(item => item.textBaseId === q.textBaseId))}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(questionSubject(q) || questionArea(q) || '')}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement" data-result-statement-for="${safeAttr(q.id)}">${renderQuestionComposition(q)}</div>${renderResponseOptions(q, answer.response || '', finalAnswer, readonlyConfig, true)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}${renderQuestionFeedback(q, finalAnswer, resultConfig, true)}<button class="text-button result-open-question" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
+    return `<article class="result-question" data-result-question="${safeAttr(q.id)}">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questionsByTextBase.get(q.textBaseId) || [q])}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(questionSubject(q) || questionArea(q) || '')}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement" data-result-statement-for="${safeAttr(q.id)}">${renderQuestionComposition(q)}</div>${renderResponseOptions(q, answer.response || '', finalAnswer, readonlyConfig, true)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}${renderQuestionFeedback(q, finalAnswer, resultConfig, true)}<button class="text-button result-open-question" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
   }).join('')}</div><div class="exam-bottom"><button class="button secondary" data-page="performance">Ver desempenho</button><button class="button primary" data-action="new-activity">Voltar ao gerador</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
   $('.activity-layout').classList.add('hidden');
@@ -1988,8 +2038,13 @@ function renderPerformance() {
     state[item.stateKey] = select.value;
   }
   const filters = { area: state.performanceArea, subject: state.performanceSubject, topic: state.performanceTopic };
+  const answersByActivity = new Map();
+  for (const answer of state.data.answers || []) {
+    if (!answersByActivity.has(answer.activityId)) answersByActivity.set(answer.activityId, new Map());
+    answersByActivity.get(answer.activityId).set(answer.questionId, answer);
+  }
   const matchesQuestion = question => Boolean(question) && (!filters.area || questionArea(question) === filters.area) && (!filters.subject || questionSubject(question) === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
-  const buildActivityData = activities => activities.map(activity => ({ activity, records: activityPerformanceRecords(activity).filter(record => matchesQuestion(record.question)) })).filter(item => item.records.length);
+  const buildActivityData = activities => activities.map(activity => ({ activity, records: activityPerformanceRecords(activity, answersByActivity).filter(record => matchesQuestion(record.question)) })).filter(item => item.records.length);
   const activityData = buildActivityData(completedActivities);
   const allRecords = activityData.flatMap(item => item.records); // Each completed activity is a separate attempt, including repeats.
   const answeredRecords = allRecords.filter(record => record.hasResponse);
@@ -2123,7 +2178,7 @@ function renderPerformance() {
     const records=item.records; const answered=records.filter(record=>record.hasResponse).length; const hits=records.filter(record=>record.hasResponse&&record.isCorrect).length; const errors=records.filter(record=>record.hasResponse&&!record.isCorrect).length; const blanks=records.length-answered; const score=answered?Math.round(hits/answered*100):0;
     return `<div class="history-row"><span><b>${escapeHTML(item.activity.title || 'Atividade sem título')}</b><small>${formatDate(item.activity.endedAt || item.activity.createdAt)} · ${hits} acertos · ${errors} erros · ${blanks} em branco · ${records.length} questões no filtro · ${durationLabel(item.activity.durationSecs)}</small></span><span class="activity-history-actions"><strong class="history-score">${score}%</strong><button class="text-button" data-action="edit-activity-title" data-id="${safeAttr(item.activity.id)}">Renomear</button><button class="text-button" data-action="view-activity-result" data-id="${safeAttr(item.activity.id)}">Ver resultado</button></span></div>`;
   }).join('') || '<div class="empty-inline">Nenhuma atividade concluída no período.</div>';
-  renderTriEstimate(answeredRecords.map(record => record.answer), activityData.map(item=>item.activity), filters);
+  renderTriEstimate(answeredRecords.map(record => record.answer), activityData.map(item=>item.activity), filters, answersByActivity);
 }
 
 function errorReasonLabel(value) {
@@ -2169,8 +2224,10 @@ function calculateDifficultyConsistency(records) {
   const inversions = easy.wrong * ((medium.total - medium.wrong) + (hard.total - hard.wrong)) + medium.wrong * (hard.total - hard.wrong);
   return comparisons ? { percentage: Math.round((1 - inversions / comparisons) * 100), inversions, comparisons } : null;
 }
-function activityPerformanceRecords(activity) {
-  const answers = new Map(state.data.answers.filter(answer => answer.activityId === activity.id).map(answer => [answer.questionId, answer]));
+function activityPerformanceRecords(activity, answersByActivity = null) {
+  const answers = answersByActivity
+    ? (answersByActivity.get(activity.id) || new Map())
+    : new Map(state.data.answers.filter(answer => answer.activityId === activity.id).map(answer => [answer.questionId, answer]));
   return activity.questionIds.map(id => {
     const question = questionById(id);
     const answer = answers.get(id) || {};
@@ -2178,16 +2235,19 @@ function activityPerformanceRecords(activity) {
     return { question, answer, hasResponse, isCorrect: hasResponse && responseIsCorrect(question, answer.response) };
   }).filter(item => item.question);
 }
-function renderTriEstimate(_answers, selectedActivities = null, filters = {}) {
+function renderTriEstimate(_answers, selectedActivities = null, filters = {}, answersByActivity = null) {
   const completedActivities = Array.isArray(selectedActivities) ? selectedActivities.slice().sort((a,b) => Date.parse(b.endedAt || b.createdAt) - Date.parse(a.endedAt || a.createdAt)) : state.data.activities.filter(item => item.status === 'completed').sort((a,b) => Date.parse(b.endedAt || b.createdAt) - Date.parse(a.endedAt || a.createdAt));
   const matchesQuestion = question => Boolean(question) && (!filters.area || questionArea(question) === filters.area) && (!filters.subject || questionSubject(question) === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
-  const recordsForActivity = activity => activityPerformanceRecords(activity).filter(record => matchesQuestion(record.question));
-  const relevantActivities = completedActivities.filter(activity => recordsForActivity(activity).length);
+  const recordsByActivity = new Map(completedActivities.map(activity => [
+    activity.id,
+    activityPerformanceRecords(activity, answersByActivity).filter(record => matchesQuestion(record.question))
+  ]));
+  const relevantActivities = completedActivities.filter(activity => (recordsByActivity.get(activity.id) || []).length);
   const latestActivity = relevantActivities[0];
-  const latestRecords = latestActivity ? recordsForActivity(latestActivity) : [];
+  const latestRecords = latestActivity ? recordsByActivity.get(latestActivity.id) : [];
   let calibrated = null;
   for (const activity of relevantActivities) {
-    const estimate = estimateTriTheta(recordsForActivity(activity));
+    const estimate = estimateTriTheta(recordsByActivity.get(activity.id) || []);
     if (estimate) { calibrated = { ...estimate, activity }; break; }
   }
   const consistency = calculateDifficultyConsistency(latestRecords);
@@ -2447,6 +2507,8 @@ async function deleteImportPackageFromRecord(id) {
 // deleted without deleting its questions. The local change journal retains the
 // original import records, so this also handles packages removed previously.
 async function cleanupPreviouslyDeletedPackages() {
+  const cleanupKey = 'deletedPackagesCleanupVersion';
+  if (await getSetting(state.db, cleanupKey, '') === '1.10.4') return 0;
   const { changes } = await getChangesSnapshot(state.db, 0);
   const importStates = new Map();
   const collectionRecords = new Map();
@@ -2506,7 +2568,34 @@ async function cleanupPreviouslyDeletedPackages() {
     });
     if (didRemove) removed += group.questionIds.size;
   }
+  // This recovery pass is intentionally one-time. Re-reading every historical
+  // journal record on every visit caused startup work to grow with app usage.
+  await setSetting(state.db, cleanupKey, '1.10.4');
   return removed;
+}
+function renderAfterLegacyPackageCleanup() {
+  renderHome();
+  if (state.page === 'bank') { renderBank(); renderPackageHistory(); setBankTab(state.bankTab); }
+  else if (state.page === 'activity') {
+    // Never replace a live exam DOM while the user is answering questions.
+    if (state.currentActivity?.status !== 'running') renderActivityBuilder();
+  } else if (state.page === 'performance') renderPerformance();
+  else if (state.page === 'reviews') renderReviews();
+  else if (state.page === 'library') renderLibrary();
+}
+function scheduleLegacyPackageCleanup() {
+  const run = async () => {
+    try {
+      const removed = await cleanupPreviouslyDeletedPackages();
+      // Only redraw after a real repair; keep a running exam DOM and scroll
+      // position intact while the one-time legacy journal scan runs at idle.
+      if (removed > 0) renderAfterLegacyPackageCleanup();
+    } catch (error) {
+      console.warn('Não foi possível concluir a limpeza de pacotes antigos:', error);
+    }
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(() => { void run(); }, { timeout: 8000 });
+  else setTimeout(() => { void run(); }, 1500);
 }
 function openImportTaskBuilder(key) {
   const group=findImportGroup(key); if(!group) return toast('Pacote não encontrado.');
@@ -2530,7 +2619,7 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.3</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.4</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
   <section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small></small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div></section>
   <div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade personalizada</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div>
@@ -2844,7 +2933,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.10.3', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.10.4', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3224,7 +3313,7 @@ async function buildIncrementalBackup() {
   let assetIndex = 0;
   for (const change of latest.values()) {
     if (change.table === 'changes' || change.table === '__checkpoint__') continue;
-    if (change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId'].includes(change.id)) continue;
+    if (change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId','deletedPackagesCleanupVersion','legacyActivitiesMigrationVersion'].includes(change.id)) continue;
     if (change.action === 'delete') { incremental.push({ table: change.table, id: change.id, action: 'delete' }); continue; }
     let record = change.record;
     if (change.table === 'assetBlobs') record = await getOne(state.db, 'assetBlobs', change.id);
@@ -3402,7 +3491,7 @@ async function beginRestore(file) {
       if (backup.databaseId !== localId) throw new Error('Este backup incremental pertence a outro banco. Restaure primeiro o backup completo correspondente.');
       if (savedLocalCheckpoint == null || !Number.isSafeInteger(localCheckpoint) || localCheckpoint < 0 || backup.baseCheckpointSeq !== localCheckpoint) throw new Error('Este backup incremental não parte do último checkpoint deste dispositivo. Restaure os incrementais na sequência correta.');
       const localJournal = await getChangesSnapshot(state.db, 0);
-      const localChangesAfterCheckpoint = localJournal.changes.filter(change => (Number(change.seq) || 0) > localCheckpoint && !(change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId'].includes(change.id)));
+      const localChangesAfterCheckpoint = localJournal.changes.filter(change => (Number(change.seq) || 0) > localCheckpoint && !(change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId','deletedPackagesCleanupVersion','legacyActivitiesMigrationVersion'].includes(change.id)));
       if (localChangesAfterCheckpoint.length) throw new Error('Este dispositivo tem alterações locais depois do último checkpoint. Gere um novo backup completo antes de continuar.');
     }
     state.restoreDraft = backup;
@@ -3477,7 +3566,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  await setSetting(state.db, 'appVersion', '1.10.3');
+  if (await getSetting(state.db, 'appVersion', '') !== '1.10.4') await setSetting(state.db, 'appVersion', '1.10.4');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -3534,9 +3623,8 @@ async function discardCurrentActivity() {
   if (!activity || activity.status !== 'running') return;
   if (!confirm('Descartar esta atividade? As respostas, grifos e marcações de alternativas desta sessão serão apagadas. Ela não entrará nas estatísticas nem no histórico de atividades concluídas.')) return;
   clearInterval(state.activityTimer);
-  const savedAnswers = await getAll(state.db, 'answers');
-  const related = savedAnswers.filter(item => item.activityId === activity.id);
-  for (const answer of related) await deleteRecord(state.db, 'answers', answer.id);
+  const relatedIds = state.data.answers.filter(item => item.activityId === activity.id).map(item => item.id);
+  if (relatedIds.length) await deleteRecords(state.db, 'answers', relatedIds);
   await putRecord(state.db, 'activities', { ...activity, status: 'discarded', discardedAt: nowISO(), updatedAt: nowISO() });
   state.currentActivity = null;
   state.activityAnswers.clear();
@@ -4207,6 +4295,8 @@ document.addEventListener('click', event => {
 });
 
 async function migrateLegacyActivities() {
+  const migrationKey = 'legacyActivitiesMigrationVersion';
+  if (await getSetting(state.db, migrationKey, '') === '1.10.4') return 0;
   const activities = await getAll(state.db, 'activities');
   const repairs = [];
   for (const activity of activities) {
@@ -4217,6 +4307,8 @@ async function migrateLegacyActivities() {
     if (JSON.stringify(repaired) !== JSON.stringify(activity)) repairs.push(repaired);
   }
   for (let offset=0; offset<repairs.length; offset+=250) await writeBatch(state.db, { activities: repairs.slice(offset, offset+250) });
+  await setSetting(state.db, migrationKey, '1.10.4');
+  return repairs.length;
 }
 
 async function initialize() {
@@ -4224,17 +4316,20 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    await setSetting(state.db, 'appVersion', '1.10.3');
+    if (await getSetting(state.db, 'appVersion', '') !== '1.10.4') await setSetting(state.db, 'appVersion', '1.10.4');
     await refreshData(false);
-    await cleanupPreviouslyDeletedPackages();
-    await refreshData();
+    // Load a previously running activity before renderAll(). renderAll() can
+    // auto-resume one itself; doing both here used to query the same answers
+    // twice and race two independent renders during startup.
     const running = state.data.activities.filter(item=>item.status==='running').sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt))[0];
     if (running) {
       state.currentActivity = running;
       await loadActivityAnswers(running.id);
     }
+    renderAll();
+    scheduleLegacyPackageCleanup();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.10.3',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.10.4',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);

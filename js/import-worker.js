@@ -1,5 +1,5 @@
-import { openDB } from './db.js?v=1.10.3';
-import { prepareQuestionImport, prepareQuestionImportFromArchive } from './importer.js?v=1.10.3';
+import { openDB } from './db.js?v=1.10.4';
+import { prepareQuestionImport, prepareQuestionImportFromArchive } from './importer.js?v=1.10.4';
 
 self.addEventListener('message', async event => {
   const { archiveFile, jsonFile, zipFile } = event.data || {};
