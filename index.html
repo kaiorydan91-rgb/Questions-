@@ -12,7 +12,7 @@
 <link href="./manifest.webmanifest" rel="manifest"/>
 <link href="./icons/icon-192.png" rel="icon" sizes="192x192"/>
 <link href="./icons/icon-192.png" rel="apple-touch-icon"/>
-<link href="./css/app.css?v=1.10.4" rel="stylesheet"/>
+<link href="./css/app.css?v=1.10.5" rel="stylesheet"/>
 <title>Grafia Questions</title>
 </head>
 <body>
@@ -99,7 +99,7 @@
 <div class="full-field">
 <div class="area-mode-heading"><span class="field-title">Áreas de conhecimento</span><label class="enem-mode-toggle" for="enemModeToggle"><input id="enemModeToggle" type="checkbox"/><span>Prova ENEM</span></label></div>
 <div aria-label="Selecionar áreas de conhecimento" class="filter-chip-grid" id="activityAreaFilters"></div>
-<small class="enem-mode-hint hidden" id="enemModeHint">Selecione as áreas. Cada área selecionada adiciona 45 questões; os dias são separados automaticamente.</small>
+<small class="enem-mode-hint hidden" id="enemModeHint">Selecione as áreas. Cada área selecionada adiciona 45 questões; os dias são separados automaticamente.</small><div class="enem-customization hidden" id="enemCustomization"><label class="check-row"><input id="enemExcludeSolved" type="checkbox" checked/><span><b>Não repetir questões já resolvidas na plataforma</b></span></label><label class="check-row"><input id="enemTimerEnabled" type="checkbox" checked/><span><b>Usar cronômetro</b></span></label><div class="enem-time-grid"><label>1º dia · minutos<input id="enemDay1Minutes" type="number" min="1" max="600" value="330"/></label><label>2º dia · minutos<input id="enemDay2Minutes" type="number" min="1" max="600" value="300"/></label></div></div>
 </div>
 <div class="full-field" id="activitySubjectsField"><span class="field-title">Matérias</span><div aria-label="Selecionar matérias" class="filter-chip-grid subject-filter-grid" id="activitySubjectFilters"></div></div>
 <div class="full-field" id="activityTopicsField"><span class="field-title">Assuntos</span><div class="topic-picker-heading"><button aria-expanded="false" class="button secondary" id="toggleActivityTopicPicker" type="button">Selecionar assuntos</button><span class="fine-print" id="activityTopicSummary">Nenhum assunto selecionado</span></div><div class="topic-picker-panel hidden" id="activityTopicPicker"><label class="search-field topic-search"><span>⌕</span><input autocomplete="off" id="activityTopicSearch" maxlength="120" placeholder="Buscar ou digitar assunto…" type="search"/></label><div class="topic-choice-list" id="activityTopicList"></div></div><div class="selected-topic-list" id="selectedActivityTopics"></div></div>
@@ -179,6 +179,6 @@
 </section>
 </div>
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
-<script src="./js/app.js?v=1.10.4" type="module"></script>
+<script src="./js/app.js?v=1.10.5" type="module"></script>
 </body>
 </html>

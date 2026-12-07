@@ -1,4 +1,17 @@
-# Grafia Questions — versão 1.10.4
+# Grafia Questions — versão 1.10.5
+
+## Atualização 1.10.5 — correção visual e personalização da prova ENEM
+
+- Quando a resposta marcada está correta, o painel de correção mostra a alternativa uma única vez em um cartão único; quando está incorreta ou incompleta, a comparação entre resposta e gabarito continua disponível.
+- A prova ENEM no montador de atividades permite escolher se questões já resolvidas em qualquer atividade do banco serão excluídas.
+- A configuração da prova permite ativar/desativar o cronômetro e personalizar o tempo dos dois dias. O tempo é proporcional ao número de áreas selecionadas.
+- O gerador de atividades a partir de pacote também permite montar uma prova ENEM, selecionando as áreas existentes no pacote. A seleção usa somente questões daquele pacote, respeita os grupos de texto-base, a distribuição estratégica e os critérios de elegibilidade já usados no modo ENEM.
+- O gerador por pacote permite excluir questões já resolvidas em outras atividades do Grafia e personalizar o cronômetro da prova.
+- As linhas selecionáveis de questões no montador de atividades ficaram mais compactas, reduzindo altura e tipografia sem remover informações.
+- Schema Grafia 2.0.0, IndexedDB e dados locais preservados; atualização restrita aos comportamentos solicitados.
+- Validação: sintaxe dos módulos, testes de regressão e integridade do pacote.
+
+---
 
 ## Atualização 1.10.4 — auditoria de desempenho e correções gerais
 
