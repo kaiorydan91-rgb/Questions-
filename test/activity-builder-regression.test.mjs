@@ -21,7 +21,7 @@ test('botão principal de criação permanece fora do painel de preferências oc
 
 test('modo ENEM oculta filtros comuns e encaminha o botão principal ao criador de prova', () => {
   assert.match(app, /standardFields\.forEach\(selector => \$\(selector\)\?\.classList\.toggle\('hidden', enemMode\)\)/);
-  assert.match(app, /if \(\$\('#enemModeToggle'\)\?\.checked\)\s*\{\s*createEnemExamTasks\(\)/);
+  assert.match(app, /if \(\$\('#enemModeToggle'\)\?\.checked\)\s*\{\s*createEnemExamTasks\(\{/);
 });
 
 test('clique nas áreas é tratado diretamente e redesenha o montador', () => {
