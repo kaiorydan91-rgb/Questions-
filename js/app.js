@@ -1,7 +1,7 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.4';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.4';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.4';
-import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.4';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.5';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.5';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.5';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.5';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -770,18 +770,21 @@ function isEnemEligibleQuestion(question) {
   const answer = String(question.answer || '').trim().toUpperCase();
   return keys.includes(answer);
 }
-function eligibleEnemQuestions(areas = selectedEnemAreas(), excludeSolved = true) {
+function eligibleEnemQuestions(areas = selectedEnemAreas(), excludeSolved = true, questionUniverse = state.data.questions || []) {
   // ENEM mode uses only the selected areas. Subject, topic, difficulty, amount and
-  // ordinary activity filters intentionally do not constrain a full exam.
+  // ordinary activity filters intentionally do not constrain a full exam. The
+  // source universe can be restricted to an imported package without pulling in
+  // sibling questions that are not part of that package.
   const selected = new Set((areas || []).filter(area => ENEM_AREA_ORDER.includes(area)));
   if (!selected.size) return [];
+  const universe = Array.isArray(questionUniverse) ? questionUniverse : [];
   const answeredIds = excludeSolved ? resolvedQuestionIds() : new Set();
-  const candidates = (state.data.questions || []).filter(question =>
+  const candidates = universe.filter(question =>
     selected.has(questionArea(question)) &&
     isEnemEligibleQuestion(question) &&
     !answeredIds.has(String(question.id))
   );
-  const eligible = keepOnlyCompleteTextBaseGroups(candidates, (state.data.questions || []).map(question => question.id));
+  const eligible = keepOnlyCompleteTextBaseGroups(candidates, universe.map(question => question.id));
   const mixedAreaGroups = new Set();
   for (const members of textBaseGroups(eligible).values()) {
     const memberAreas = new Set(members.map(questionArea));
@@ -822,12 +825,10 @@ function selectExactEnemUnits(questions, target = 45) {
   }
   return combinations[target];
 }
-function requiresEnemEnglishSplit() {
+function requiresEnemEnglishSplit(areas = selectedEnemAreas()) {
   // The full Linguagens area in the ENEM contains five foreign-language items.
   // Spanish is intentionally excluded in this personal bank, so the quota uses English.
-  if (state.activityFilters.areas.includes('Linguagens')) return true;
-  const selectedLanguageSubjects = state.activityFilters.subjects.filter(subject => SUBJECT_AREAS[subject] === 'Linguagens');
-  return selectedLanguageSubjects.includes('Inglês') && selectedLanguageSubjects.some(subject => subject !== 'Inglês');
+  return (areas || []).includes('Linguagens');
 }
 function enemEnglishSplitCounts(questions) {
   const languageQuestions = questions.filter(question => questionArea(question) === 'Linguagens');
@@ -849,6 +850,9 @@ function renderEnemBuilder(availableQuestions = null) {
   $('#activityExperienceCard')?.classList.toggle('hidden', enemMode);
   $('.activity-layout')?.classList.toggle('enem-mode-active', enemMode);
   $('#enemModeHint')?.classList.toggle('hidden', !enemMode);
+  $('#enemCustomization')?.classList.toggle('hidden', !enemMode);
+  const enemTimerEnabled = $('#enemTimerEnabled')?.checked !== false;
+  ['#enemDay1Minutes', '#enemDay2Minutes'].forEach(selector => { const input = $(selector); if (input) input.disabled = !enemTimerEnabled; });
 
   if (!enemMode) {
     const count = availableQuestions?.length ?? eligibleQuestions().length;
@@ -858,10 +862,11 @@ function renderEnemBuilder(availableQuestions = null) {
   }
 
   const areas = selectedEnemAreas();
-  const pool = eligibleEnemQuestions(areas, true);
+  const excludeSolved = $('#enemExcludeSolved')?.checked !== false;
+  const pool = eligibleEnemQuestions(areas, excludeSolved);
   const counts = Object.fromEntries(areas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
   const missing = areas.filter(area => counts[area] < 45);
-  const languageSplit = areas.includes('Linguagens') ? enemEnglishSplitCounts(pool) : null;
+  const languageSplit = requiresEnemEnglishSplit(areas) ? enemEnglishSplitCounts(pool) : null;
   const languageMissing = Boolean(languageSplit && (languageSplit.english < 5 || languageSplit.other < 40));
   const targetCount = areas.length * 45;
   $('#eligibleCount').textContent = areas.length
@@ -873,35 +878,50 @@ function renderEnemBuilder(availableQuestions = null) {
     ? 'A prova será montada somente com as áreas marcadas.'
     : missingLabels.length
       ? `Banco insuficiente: ${missingLabels.join(' · ')}`
-      : 'Distribuição estratégica pronta · questões resolvidas excluídas';
+      : `Distribuição estratégica pronta · ${excludeSolved ? 'questões resolvidas excluídas' : 'questões resolvidas permitidas'}`;
   button.textContent = areas.length ? `Montar prova ENEM · ${targetCount} questões ↗` : 'Selecione as áreas';
   button.disabled = !areas.length || missing.length > 0 || languageMissing;
 }
-async function createEnemExamTasks() {
+
+async function createEnemExamTasks({
+  questionUniverse = state.data.questions || [],
+  areas = selectedEnemAreas(),
+  excludeSolved = $('#enemExcludeSolved')?.checked !== false,
+  source = null,
+  sourceName = '',
+  timerEnabled = true,
+  day1Minutes = 330,
+  day2Minutes = 300
+} = {}) {
   const storedActivities = await getAll(state.db, 'activities');
   state.data.activities = storedActivities;
   const alreadyRunning = storedActivities.filter(item => item.status === 'running').sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
   if (alreadyRunning) {
+    closeModal();
     state.currentActivity = alreadyRunning;
     await loadActivityAnswers(alreadyRunning.id);
     pageNavigate('activity');
     startActivityTimer();
     toast('Há uma atividade em andamento. Retome-a antes de criar outra.');
-    return;
+    return false;
   }
-  const areas = selectedEnemAreas();
-  if (!areas.length) return toast('Selecione ao menos uma área para montar a prova ENEM.');
-  const excludeSolved = true;
-  const pool = eligibleEnemQuestions(areas, excludeSolved);
-  const counts = Object.fromEntries(areas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
-  const missing = areas.filter(area => counts[area] < 45);
-  const languageSplit = requiresEnemEnglishSplit() && areas.includes('Linguagens') ? enemEnglishSplitCounts(pool) : null;
+  const selectedAreas = normalizeSelectedEnemAreas(areas, ENEM_AREA_ORDER);
+  if (!selectedAreas.length) {
+    toast('Selecione ao menos uma área para montar a prova ENEM.');
+    return false;
+  }
+  const universe = Array.isArray(questionUniverse) ? questionUniverse : [];
+  const pool = eligibleEnemQuestions(selectedAreas, excludeSolved, universe);
+  const counts = Object.fromEntries(selectedAreas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
+  const missing = selectedAreas.filter(area => counts[area] < 45);
+  const languageSplit = requiresEnemEnglishSplit(selectedAreas) ? enemEnglishSplitCounts(pool) : null;
   const languageMissing = Boolean(languageSplit && (languageSplit.english < 5 || languageSplit.other < 40));
   if (missing.length || languageMissing) {
-    const rows = areas.map(area => `<div class="enem-availability-row"><span>${escapeHTML(area)}</span><b>${counts[area]}/45</b></div>`).join('');
+    const rows = selectedAreas.map(area => `<div class="enem-availability-row"><span>${escapeHTML(area)}</span><b>${counts[area]}/45</b></div>`).join('');
     const languageInfo = languageSplit ? `<p>Distribuição de Linguagens: Inglês ${languageSplit.english}/5 · demais matérias ${languageSplit.other}/40.</p>` : '';
-    openModal('Banco insuficiente para esta prova', `<p>São necessárias 45 questões elegíveis por área selecionada. Nenhuma tarefa foi criada.</p><div class="enem-availability-list">${rows}</div>${languageInfo}<p class="fine-print">A prova considera apenas as áreas selecionadas e exclui questões já resolvidas. Questões de Espanhol, discursivas, sem cinco alternativas válidas ou com gabarito anulado não entram.</p>`, '<button class="button primary" data-action="close-modal">Fechar</button>', 'PROVA ENEM');
-    return;
+    const solvedInfo = excludeSolved ? 'Questões já resolvidas foram excluídas.' : 'Questões já resolvidas podem ser reutilizadas.';
+    openModal('Banco insuficiente para esta prova', `<p>São necessárias 45 questões elegíveis por área selecionada. Nenhuma tarefa foi criada.</p><div class="enem-availability-list">${rows}</div>${languageInfo}<p class="fine-print">${solvedInfo} Questões de Espanhol, discursivas, sem cinco alternativas válidas ou com gabarito anulado não entram. ${sourceName ? `Origem: ${escapeHTML(sourceName)}.` : ''}</p>`, '<button class="button primary" data-action="close-modal">Fechar</button>', 'PROVA ENEM');
+    return false;
   }
   const selectedByArea = new Map();
   const strategyByArea = new Map();
@@ -916,11 +936,11 @@ async function createEnemExamTasks() {
       report: selection.report
     };
   };
-  for (const area of areas) {
+  for (const area of selectedAreas) {
     const areaQuestions = pool.filter(question => questionArea(question) === area);
     let selectedUnits = null;
     let reports = [];
-    if (area === 'Linguagens' && requiresEnemEnglishSplit()) {
+    if (area === 'Linguagens' && requiresEnemEnglishSplit(selectedAreas)) {
       const english = areaQuestions.filter(question => normalizeSearch(questionSubject(question)) === normalizeSearch('Inglês'));
       const other = areaQuestions.filter(question => normalizeSearch(questionSubject(question)) !== normalizeSearch('Inglês'));
       const englishPlan = createStrategicPlan(english, 5, area);
@@ -943,26 +963,31 @@ async function createEnemExamTasks() {
     }
   }
   if (impossible.length) {
-    openModal('Não foi possível fechar a distribuição', `<p>Há pelo menos 45 questões em algumas áreas, mas os grupos de texto-base compartilhado impedem fechar exatamente 45 em: <b>${impossible.map(escapeHTML).join(', ')}</b>.</p><p class="fine-print">Nenhuma tarefa foi criada. Os grupos de texto-base foram preservados sem divisão.</p>`, '<button class="button primary" data-action="close-modal">Fechar</button>', 'PROVA ENEM');
-    return;
+    openModal('Não foi possível fechar a distribuição', `<p>Há pelo menos 45 questões em algumas áreas, mas os grupos de texto-base compartilhado impedem fechar exatamente 45 em: <b>${impossible.map(escapeHTML).join(', ')}</b>.</p><p class="fine-print">Nenhuma tarefa foi criada. Os grupos de texto-base foram preservados sem divisão. ${sourceName ? `Origem: ${escapeHTML(sourceName)}.` : ''}</p>`, '<button class="button primary" data-action="close-modal">Fechar</button>', 'PROVA ENEM');
+    return false;
   }
   const examId = makeId('enem');
   const stamp = nowISO();
   const tasks = [];
   for (const plan of ENEM_DAY_PLANS) {
-    const dayAreas = plan.areas.filter(area => areas.includes(area));
+    const dayAreas = plan.areas.filter(area => selectedAreas.includes(area));
     if (!dayAreas.length) continue;
-    const ids = orderQuestionIdsWithTextBaseGroups(dayAreas.flatMap(area => selectedByArea.get(area) || []), state.data.questions);
+    const dayIds = dayAreas.flatMap(area => selectedByArea.get(area) || []);
+    const ids = orderQuestionIdsWithTextBaseGroups(dayIds, universe);
     const questionCount = dayAreas.length * 45;
-    const timerMinutes = Math.round(plan.fullMinutes * dayAreas.length / 2);
+    const fullDayMinutes = plan.day === 1 ? day1Minutes : day2Minutes;
+    const timerMinutes = Math.min(600, Math.max(1, Math.round((Number(fullDayMinutes) || plan.fullMinutes) * dayAreas.length / 2)));
+    const title = sourceName
+      ? `Prova ENEM · ${sourceName} · ${plan.day}º dia`
+      : `Prova ENEM · ${plan.day}º dia`;
     tasks.push({
-      id: makeId('activity'), title: `Prova ENEM · ${plan.day}º dia`, questionIds: ids,
+      id: makeId('activity'), title: title.slice(0, 100), questionIds: ids,
       status: 'pending', createdAt: stamp,
-      source: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas },
+      source: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, ...(source ? { origin: source } : {}) },
       config: normalizeActivityConfig({
         ...DEFAULT_ACTIVITY_CONFIG,
         correctionMode: 'end', commentMode: 'available', navigationMode: 'free',
-        timerEnabled: true, timerMinutes, negativeScoring: false, strategy: 'enem-strategic',
+        timerEnabled: Boolean(timerEnabled), timerMinutes, negativeScoring: false, strategy: 'enem-strategic',
         exam: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, questionCount, excludeSolved, strategyVersion: ENEM_STRATEGY_VERSION, strategyReport: dayAreas.map(area => ({ area, segments: strategyByArea.get(area) || [] })) }
       }),
       schemaVersion: 1
@@ -971,8 +996,9 @@ async function createEnemExamTasks() {
   for (const task of tasks) await putRecord(state.db, 'activities', task);
   await refreshData();
   pageNavigate('activity');
-  const total = areas.length * 45;
+  const total = selectedAreas.length * 45;
   toast(`Prova ENEM criada: ${total} questões em ${tasks.length} ${tasks.length === 1 ? 'dia' : 'dias'}.`);
+  return true;
 }
 
 function renderActivityBuilder() {
@@ -1081,6 +1107,7 @@ async function makeActivity() {
   state.data.activities = storedActivities;
   const alreadyRunning = storedActivities.filter(item => item.status === 'running').sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
   if (alreadyRunning) {
+    closeModal();
     state.currentActivity = alreadyRunning;
     await loadActivityAnswers(alreadyRunning.id);
     pageNavigate('activity');
@@ -1530,10 +1557,10 @@ function renderQuestionFeedback(question, answer, config, final = false) {
     ? `<label class="feedback-error-reason"><span>O que melhor explica esse erro?</span><select data-error-reason data-answer-id="${safeAttr(answer.id)}"><option value="">Registrar motivo (opcional)</option><option value="content" ${answer.errorReason==='content'?'selected':''}>Falta de conteúdo</option><option value="interpretation" ${answer.errorReason==='interpretation'?'selected':''}>Interpretação do enunciado</option><option value="calculation" ${answer.errorReason==='calculation'?'selected':''}>Erro de cálculo</option><option value="confusion" ${answer.errorReason==='confusion'?'selected':''}>Confusão conceitual</option><option value="time" ${answer.errorReason==='time'?'selected':''}>Gestão do tempo</option><option value="insecurity" ${answer.errorReason==='insecurity'?'selected':''}>Insegurança na escolha</option><option value="other" ${answer.errorReason==='other'?'selected':''}>Outro motivo</option></select></label>` : '';
   return `<section class="answer-feedback-panel ${stateClass}" aria-live="polite">
     <div class="feedback-panel-heading"><div><span class="feedback-eyebrow">CORREÇÃO</span><h3>${resultLabel}</h3></div><span class="feedback-status-mark" aria-hidden="true">${!complete ? '—' : (correct ? '✓' : '×')}</span></div>
-    <div class="feedback-answer-comparison">
-      <div class="feedback-answer-box user-answer"><span>SUA RESPOSTA</span><b>${escapeHTML(userLabel)}</b></div>
-      <div class="feedback-answer-box expected-answer"><span>GABARITO</span><b>${escapeHTML(expectedLabel || 'Não informado')}</b></div>
-    </div>
+    ${correct
+      ? `<div class="feedback-answer-comparison feedback-answer-comparison-single"><div class="feedback-answer-box correct-single-answer"><span>RESPOSTA CORRETA</span><b>${escapeHTML(userLabel)}</b></div></div>`
+      : `<div class="feedback-answer-comparison"><div class="feedback-answer-box user-answer"><span>SUA RESPOSTA</span><b>${escapeHTML(userLabel)}</b></div><div class="feedback-answer-box expected-answer"><span>GABARITO</span><b>${escapeHTML(expectedLabel || 'Não informado')}</b></div></div>`}
+    
     ${showComment && (selectedComment || selectedImages) ? `<div class="feedback-section feedback-selected-comment"><h4>${correct ? 'Comentário da alternativa marcada' : `Por que a alternativa ${escapeHTML(selected)} está incorreta`}</h4>${selectedComment ? `<p>${richText(selectedComment)}</p>` : ''}${selectedImages}</div>` : ''}
     ${hasExplanation ? `<div class="feedback-section feedback-full-explanation"><h4>Resolução comentada</h4>${question.explanation ? `<div class="feedback-explanation-copy">${richText(question.explanation)}</div>` : ''}${explanationImages}</div>` : ''}
     ${reasonControl}
@@ -2614,13 +2641,16 @@ function buildTaskFilterGroup(title,key,values) {
 }
 function openTaskBuilderForIds(packageName,allIds,source) {
   const ids=allIds.filter(id=>questionById(id)); if(!ids.length) return toast('Não há questões disponíveis nesta seleção.');
-  state.importTaskDraft={packageKey:source.packageKey||null,packageName,source,ids,selectedIds:new Set(),filters:{areas:[],subjects:[],topics:[]},manualPage:0};
+  state.importTaskDraft={packageKey:source.packageKey||null,packageName,source,ids,selectedIds:new Set(),filters:{areas:[],subjects:[],topics:[]},manualPage:0,enemMode:false,enemAreas:[]};
   const questions=ids.map(id=>questionById(id)).filter(Boolean);
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.4</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.5</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
+  <label class="check-row package-enem-toggle"><input id="packageTaskEnemToggle" type="checkbox"/><span><b>Criar como prova do ENEM</b></span></label>
+  <section class="package-enem-panel hidden" id="packageTaskEnemPanel"><div class="task-builder-section-title"><div><b>Áreas da prova</b><small>Selecione ao menos uma área disponível neste pacote.</small></div></div><div class="package-enem-area-grid" id="packageTaskEnemAreas"></div><label class="check-row"><input id="packageTaskEnemExcludeSolved" type="checkbox" checked/><span><b>Não repetir questões já resolvidas na plataforma</b></span></label><label class="check-row"><input id="packageTaskEnemTimerEnabled" type="checkbox" checked/><span><b>Usar cronômetro</b></span></label><div class="enem-time-grid"><label>1º dia · minutos<input id="packageTaskEnemDay1Minutes" type="number" min="1" max="600" value="330"/></label><label>2º dia · minutos<input id="packageTaskEnemDay2Minutes" type="number" min="1" max="600" value="300"/></label></div><div class="package-enem-availability" id="packageTaskEnemAvailability">Selecione as áreas para verificar a disponibilidade.</div></section>
+  <div id="packageTaskStandardControls">
   <section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small></small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div></section>
   <div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade personalizada</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div>
   <label class="field-label hidden" id="packageTaskQuantityWrap"><span>Quantidade de questões</span><input id="packageTaskQuantity" type="number" min="1" max="${ids.length}" value="${Math.min(20,ids.length)}"/></label>
@@ -2629,14 +2659,28 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   <label class="check-row task-builder-shuffle"><input id="packageTaskShuffle" type="checkbox"/><span><b>Embaralhar a ordem das questões</b></span></label>
   <label class="check-row task-builder-include-solved"><input id="packageTaskIncludeSolved" type="checkbox" checked/><span><b>Incluir questões já resolvidas</b></span></label>
   <div class="task-selection-summary" id="packageTaskSummary">Todas incluídas.</div>
-  ${renderTaskConfigFields('package', DEFAULT_ACTIVITY_CONFIG)}</div>`;
+  ${renderTaskConfigFields('package', DEFAULT_ACTIVITY_CONFIG)}
+  </div></div>`;
   openModal('Criar tarefa a partir do pacote',body,`<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button secondary" data-action="resolve-import-task">Resolver agora ↗</button><button class="button primary" data-action="save-import-task">Adicionar às tarefas</button>`,'GERADOR DE TAREFAS');
   $('#modal').classList.add('task-builder-modal');
   renderImportTaskBuilder();
 }
 
+function packageEnemAvailableAreas() {
+  const draft = state.importTaskDraft;
+  if (!draft) return [];
+  const available = new Set(draft.ids.map(id => questionById(id)).filter(Boolean).map(questionArea));
+  return ENEM_AREA_ORDER.filter(area => available.has(area));
+}
+function packageEnemCandidates() {
+  const draft = state.importTaskDraft; if (!draft) return [];
+  const universe = draft.ids.map(id => questionById(id)).filter(Boolean);
+  const areas = (draft.enemAreas || []).filter(area => packageEnemAvailableAreas().includes(area));
+  return eligibleEnemQuestions(areas, $('#packageTaskEnemExcludeSolved')?.checked !== false, universe);
+}
 function taskBuilderCandidates() {
   const draft=state.importTaskDraft; if(!draft) return [];
+  if (draft.enemMode) return packageEnemCandidates();
   const filters=draft.filters || {areas:[],subjects:[],topics:[]};
   const selectedSet=key=>new Set((filters[key]||[]).map(normalizeSearch));
   const areas=selectedSet('areas'),subjects=selectedSet('subjects'),topics=selectedSet('topics');
@@ -2649,6 +2693,35 @@ function taskBuilderCandidates() {
 }
 function renderImportTaskBuilder() {
   const draft=state.importTaskDraft; if(!draft||!$('#packageTaskMode')) return;
+  const enemMode = Boolean(draft.enemMode);
+  $('#packageTaskEnemToggle').checked = enemMode;
+  $('#packageTaskEnemPanel').classList.toggle('hidden', !enemMode);
+  $('#packageTaskStandardControls').classList.toggle('hidden', enemMode);
+  const resolveButton = $('#modalFooter button[data-action="resolve-import-task"]');
+  if (resolveButton) resolveButton.classList.toggle('hidden', enemMode);
+  const saveButton = $('#modalFooter button[data-action="save-import-task"]');
+  if (saveButton) saveButton.textContent = enemMode ? 'Criar prova ENEM' : 'Adicionar às tarefas';
+  if (enemMode) {
+    const packageTimerEnabled = $('#packageTaskEnemTimerEnabled')?.checked !== false;
+    ['#packageTaskEnemDay1Minutes', '#packageTaskEnemDay2Minutes'].forEach(selector => { const input = $(selector); if (input) input.disabled = !packageTimerEnabled; });
+    const availableAreas = packageEnemAvailableAreas();
+    draft.enemAreas = (draft.enemAreas || []).filter(area => availableAreas.includes(area));
+    $('#packageTaskEnemAreas').innerHTML = availableAreas.map(area => `<button type="button" class="filter-chip ${draft.enemAreas.includes(area) ? 'selected' : ''}" data-package-enem-area="${safeAttr(area)}" aria-pressed="${draft.enemAreas.includes(area)}">${escapeHTML(area)}</button>`).join('') || '<span class="empty-inline">Este pacote não contém áreas reconhecidas para uma prova ENEM.</span>';
+    const pool = packageEnemCandidates();
+    const counts = Object.fromEntries(draft.enemAreas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
+    const missing = draft.enemAreas.filter(area => (counts[area] || 0) < 45);
+    const split = requiresEnemEnglishSplit(draft.enemAreas) ? enemEnglishSplitCounts(pool) : null;
+    const languageMissing = Boolean(split && (split.english < 5 || split.other < 40));
+    const details = draft.enemAreas.map(area => `${area}: ${counts[area] || 0}/45`);
+    if (languageMissing) details.push(`Inglês ${split.english}/5 · demais Linguagens ${split.other}/40`);
+    $('#packageTaskEnemAvailability').textContent = !draft.enemAreas.length
+      ? 'Selecione ao menos uma área.'
+      : `${draft.enemAreas.length * 45} questões necessárias · ${details.join(' · ')}${missing.length || languageMissing ? ' · Banco insuficiente' : ' · Distribuição disponível'}`;
+    const ready = draft.enemAreas.length > 0 && !missing.length && !languageMissing;
+    $('#packageTaskSummary').textContent = ready ? `Prova ENEM pronta · ${draft.enemAreas.length * 45} questões` : 'Selecione áreas com 45 questões elegíveis cada.';
+    $('#modalFooter button[data-action="save-import-task"]').disabled = !ready;
+    return;
+  }
   const candidates=taskBuilderCandidates();
   const filters=draft.filters || {areas:[],subjects:[],topics:[]};
   for (const [key,plural] of [['areas','áreas'],['subjects','matérias'],['topics','assuntos']]) {
@@ -2714,6 +2787,22 @@ async function resolveImportTaskIds() {
   return orderQuestionIdsWithTextBaseGroups(flattenQuestionUnits(units).map(q=>q.id), packageQuestions);
 }
 async function saveImportTask(resolveNow=false) {
+  if (state.importTaskDraft?.enemMode) {
+    const draft = state.importTaskDraft;
+    const areas = [...(draft.enemAreas || [])];
+    const universe = draft.ids.map(id => questionById(id)).filter(Boolean);
+    const source = draft.source || { type: 'package', packageKey: draft.packageKey };
+    const sourceName = String($('#packageTaskTitle')?.value || draft.packageName || 'Pacote importado').trim().slice(0, 100);
+    const excludeSolved = $('#packageTaskEnemExcludeSolved')?.checked !== false;
+    const created = await createEnemExamTasks({
+      questionUniverse: universe, areas, excludeSolved, source, sourceName,
+      timerEnabled: $('#packageTaskEnemTimerEnabled')?.checked !== false,
+      day1Minutes: $('#packageTaskEnemDay1Minutes')?.value || 330,
+      day2Minutes: $('#packageTaskEnemDay2Minutes')?.value || 300
+    });
+    if (created) { state.importTaskDraft = null; closeModal(); }
+    return;
+  }
   const ids=await resolveImportTaskIds(); if(!ids.length) return toast('Selecione ao menos uma questão para a tarefa.');
   const title=String($('#packageTaskTitle').value||'Tarefa de questões importadas').trim().slice(0,100)||'Tarefa de questões importadas';
   const source=state.importTaskDraft.source || {type:'package',packageKey:state.importTaskDraft.packageKey};
@@ -2933,7 +3022,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.10.4', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.10.5', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3566,7 +3655,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  if (await getSetting(state.db, 'appVersion', '') !== '1.10.4') await setSetting(state.db, 'appVersion', '1.10.4');
+  if (await getSetting(state.db, 'appVersion', '') !== '1.10.5') await setSetting(state.db, 'appVersion', '1.10.5');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -3835,6 +3924,14 @@ document.addEventListener('click', event => {
 
 // Event delegation keeps the interface small and allows pages to be redrawn safely.
 document.addEventListener('click', async event => {
+  const packageEnemArea = event.target.closest('[data-package-enem-area]');
+  if (packageEnemArea && state.importTaskDraft) {
+    const area = packageEnemArea.dataset.packageEnemArea;
+    const selected = state.importTaskDraft.enemAreas || [];
+    state.importTaskDraft.enemAreas = selected.includes(area) ? selected.filter(item => item !== area) : [...selected, area];
+    renderImportTaskBuilder();
+    return;
+  }
   if (event.target.closest('#toggleActivityTopicPicker')) { state.activityTopicPickerOpen = !state.activityTopicPickerOpen; renderActivityBuilder(); return; }
   const saveTopicButton = event.target.closest('[data-save-activity-topic]');
   if (saveTopicButton) { saveCustomActivityTopic(saveTopicButton.dataset.saveActivityTopic).catch(error => { console.error(error); toast('Não foi possível salvar o assunto.'); }); return; }
@@ -4192,6 +4289,8 @@ document.addEventListener('change', async event => {
     if(record){const updated={...record,errorReason:target.value||null,updatedAt:nowISO()};await putRecord(state.db,'answers',updated);const index=state.data.answers.findIndex(item=>item.id===updated.id);if(index>=0)state.data.answers[index]=updated;if(state.page==='performance')renderPerformance();}
     return;
   }
+  if (target.id === 'packageTaskEnemToggle' && state.importTaskDraft) { state.importTaskDraft.enemMode = target.checked; renderImportTaskBuilder(); return; }
+  if ((target.id === 'packageTaskEnemExcludeSolved' || target.id === 'packageTaskEnemTimerEnabled') && state.importTaskDraft) { renderImportTaskBuilder(); return; }
   if (target.id==='packageTaskMode' || target.id==='packageTaskDifficulty' || target.id==='packageTaskQuantity' || target.id==='packageTaskStrategy' || target.id==='packageTaskIncludeSolved' || target.id==='packageTimerEnabled') { if(state.importTaskDraft) { state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); } return; }
   if (target.id==='packageStatusFilter' || target.id==='packageSort') { renderPackageHistory(); return; }
   if (target.id==='performancePeriod') { state.performancePeriod=target.value; renderPerformance(); return; }
@@ -4218,7 +4317,7 @@ document.addEventListener('change', async event => {
   if (target.id === 'restoreFile' && target.files?.[0]) { await beginRestore(target.files[0]); target.value = ''; return; }
   if (target.id === 'filterArea') { state.bankPage=1; fillSubjectSelect($('#filterSubject'), target.value); renderBank(); }
   if (target.id === 'filterSubject' || target.id === 'filterDifficulty' || target.id === 'filterType' || target.id === 'onlyFavorites') { state.bankPage=1; renderBank(); }
-  if (target.id === 'activityDifficulty' || target.id === 'includeSolved' || target.id === 'enemModeToggle') renderActivityBuilder();
+  if (target.id === 'activityDifficulty' || target.id === 'includeSolved' || target.id === 'enemModeToggle' || target.id === 'enemExcludeSolved' || target.id === 'enemTimerEnabled') renderActivityBuilder();
   if (target.id === 'timerEnabled') renderActivityBuilder();
   if (target.id === 'correctionMode') {
     $('#correctionIntervalRow')?.classList.toggle('hidden', target.value !== 'interval');
@@ -4231,7 +4330,8 @@ document.addEventListener('change', async event => {
 document.addEventListener('input', event => {
   if(event.target.id==='packageSearch') { clearTimeout(bankSearchTimer); bankSearchTimer=setTimeout(()=>{if(state.page==='bank')renderPackageHistory();},110); }
   if(event.target.id==='packageTaskTitle' && state.importTaskDraft) return;
-  if(['packageTaskQuantity','packageCorrectionInterval','packageTimerMinutes'].includes(event.target.id) && state.importTaskDraft) renderImportTaskBuilder();
+  if(['packageTaskQuantity','packageCorrectionInterval','packageTimerMinutes','packageTaskEnemDay1Minutes','packageTaskEnemDay2Minutes'].includes(event.target.id) && state.importTaskDraft) renderImportTaskBuilder();
+  if (['enemDay1Minutes','enemDay2Minutes'].includes(event.target.id)) renderEnemBuilder();
   if (event.target.id === 'bankSearch') { state.bankPage=1; clearTimeout(bankSearchTimer); bankSearchTimer = setTimeout(() => { if (state.page === 'bank') renderBank(); }, 110); }
   if (event.target.id === 'activityTopicSearch') { state.activityTopicSearch = event.target.value; renderActivityTopicList(); renderEnemBuilder(); }
 });
@@ -4285,7 +4385,12 @@ document.addEventListener('click', event => {
   }
   if (event.target.closest?.('#createActivity')) {
     if ($('#enemModeToggle')?.checked) {
-      createEnemExamTasks().catch(error => { console.error('Falha ao montar prova ENEM:', error); toast('Não foi possível montar a prova ENEM.'); });
+      createEnemExamTasks({
+        excludeSolved: $('#enemExcludeSolved')?.checked !== false,
+        timerEnabled: $('#enemTimerEnabled')?.checked !== false,
+        day1Minutes: $('#enemDay1Minutes')?.value || 330,
+        day2Minutes: $('#enemDay2Minutes')?.value || 300
+      }).catch(error => { console.error('Falha ao montar prova ENEM:', error); toast('Não foi possível montar a prova ENEM.'); });
     } else {
       makeActivity().catch(error => { console.error('Falha ao criar atividade:', error); toast('Não foi possível criar a atividade.'); });
     }
@@ -4316,7 +4421,7 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    if (await getSetting(state.db, 'appVersion', '') !== '1.10.4') await setSetting(state.db, 'appVersion', '1.10.4');
+    if (await getSetting(state.db, 'appVersion', '') !== '1.10.5') await setSetting(state.db, 'appVersion', '1.10.5');
     await refreshData(false);
     // Load a previously running activity before renderAll(). renderAll() can
     // auto-resume one itself; doing both here used to query the same answers
@@ -4329,7 +4434,7 @@ async function initialize() {
     renderAll();
     scheduleLegacyPackageCleanup();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.10.4',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.10.5',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
