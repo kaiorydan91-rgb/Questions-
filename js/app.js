@@ -1,7 +1,7 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.5';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.5';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.5';
-import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.5';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.6';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.6';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.6';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.6';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -175,7 +175,7 @@ function answerIsLocked(answer, config) {
   return Boolean(answerCorrectionReleased(answer, config));
 }
 const state = {
-  db: null, data: {}, page: 'home', importDraft: null, currentActivity: null,
+  db: null, data: {}, page: 'home', importDraft: null, currentActivity: null, activityResultReturnPage: null,
   activityAnswers: new Map(), activityTimer: null, activityStart: null, intervalCorrectionPromise: null,
   reviewFilter: 'due', assetUrls: new Map(), restoreDraft: null, restoreConflicts: [], restoreChoices: {}, bankPage: 1, pendingBackup: null, finishingActivityId: null,
   bankTab: 'questions', performancePeriod: 'all', performanceArea: '', performanceSubject: '', performanceTopic: '', importTaskDraft: null, selectedPackageKeys: new Set(),
@@ -430,14 +430,19 @@ function renderHome() {
   $$('#homeAreas .area-card').forEach(card => {
     card.querySelector('strong').textContent = areaCounts.get(card.dataset.filterArea) || 0;
   });
-  if (!answered.length) {
+  if (!answered.length && !activities.length) {
     $('#homePerformance').classList.remove('hidden');
     $('#homePerformanceData').classList.add('hidden');
   } else {
     $('#homePerformance').classList.add('hidden');
     $('#homePerformanceData').classList.remove('hidden');
     const recent = activities.slice().sort((a,b) => Date.parse(b.endedAt || b.createdAt) - Date.parse(a.endedAt || a.createdAt)).slice(0,3);
-    $('#homePerformanceData').innerHTML = `<div class="metric-row"><div class="metric"><strong>${Math.round(correct / answered.length * 100)}%</strong><span>aproveitamento geral</span></div><div class="metric"><strong>${state.data.reviews.filter(r => r.status !== 'completed').length}</strong><span>revisões pendentes</span></div></div>${recent.map(item => `<div class="compact-item"><span><b>${escapeHTML(item.title || 'Atividade')}</b><small>${formatDate(item.endedAt || item.createdAt)}</small></span><strong>${item.result?.percentage ?? 0}%</strong></div>`).join('')}`;
+    const accuracyLabel = answered.length ? `${Math.round(correct / answered.length * 100)}%` : '—';
+    const historyRows = recent.map(item => {
+      const title = item.title || 'Atividade';
+      return `<button class="compact-item compact-item-button" type="button" data-action="view-activity-result" data-id="${safeAttr(item.id)}" title="Abrir revisão da atividade" aria-label="Rever atividade ${safeAttr(title)}"><span><b>${escapeHTML(title)}</b><small>${formatDate(item.endedAt || item.createdAt)} · Abrir revisão ↗</small></span><strong>${item.result?.percentage ?? 0}%</strong></button>`;
+    }).join('');
+    $('#homePerformanceData').innerHTML = `<div class="metric-row"><div class="metric"><strong>${accuracyLabel}</strong><span>aproveitamento geral</span></div><div class="metric"><strong>${state.data.reviews.filter(r => r.status !== 'completed').length}</strong><span>revisões pendentes</span></div></div>${historyRows}`;
   }
 }
 
@@ -1745,7 +1750,9 @@ async function renderSession() {
     const navAnswer = navigationResponseLabel(q, answer?.response);
     return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
   }).join('');
-  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões${examMeta} · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><h3>Navegação</h3><div class="exam-number-grid" id="examNumberGrid">${numberGridHtml}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
+  const initialMarkedCount = markedQuestionCount(activity);
+  const markedLabel = initialMarkedCount === 1 ? 'marcada' : 'marcadas';
+  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões${examMeta} · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><div class="exam-nav-heading"><h3>Navegação</h3><span class="exam-marked-count" id="examMarkedCount" aria-live="polite" aria-label="${initialMarkedCount} questão(ões) marcada(s) para revisar">${initialMarkedCount} ${markedLabel}</span></div><div class="exam-number-grid" id="examNumberGrid">${numberGridHtml}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
   $('#activitySession').innerHTML = html;
   $('.activity-layout').classList.add('hidden');
@@ -1885,7 +1892,20 @@ async function setConfidence(questionId, confidence) {
   });
 }
 
+function markedQuestionCount(activity = state.currentActivity) {
+  if (!activity?.questionIds?.length) return 0;
+  return activity.questionIds.reduce((total, id) => total + (state.activityAnswers.get(id)?.markedForReview ? 1 : 0), 0);
+}
+function updateMarkedQuestionCounter() {
+  const counter = $('#examMarkedCount');
+  if (!counter) return;
+  const count = markedQuestionCount();
+  const label = count === 1 ? 'marcada' : 'marcadas';
+  counter.textContent = `${count} ${label}`;
+  counter.setAttribute('aria-label', `${count} questão(ões) marcada(s) para revisar`);
+}
 async function toggleReviewMark(questionId) {
+  if (!state.currentActivity) return;
   const old = state.activityAnswers.get(questionId) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
   const next = { ...old, markedForReview: !old.markedForReview, updatedAt: nowISO() };
   await putRecord(state.db, 'answers', next);
@@ -1894,6 +1914,7 @@ async function toggleReviewMark(questionId) {
   if (button) button.classList.toggle('active', next.markedForReview);
   const navButton = document.querySelector(`.exam-number[data-jump="${CSS.escape(questionId)}"]`);
   if (navButton) navButton.classList.toggle('review-mark', next.markedForReview);
+  updateMarkedQuestionCounter();
 }
 function activityElapsedSeconds(activity, now = Date.now()) {
   if (!activity) return 0;
@@ -1927,6 +1948,7 @@ function updateTimerLabel(remaining = null) {
 async function finishActivity(timeExpired = false) {
   if (!state.currentActivity || state.currentActivity.status !== 'running') return;
   const finishingId = state.currentActivity.id;
+  state.activityResultReturnPage = null;
   if (state.finishingActivityId === finishingId) return;
   if (!timeExpired && !confirm('Entregar esta atividade? As respostas salvas serão corrigidas e o resultado ficará no histórico.')) return;
   state.finishingActivityId = finishingId;
@@ -2011,7 +2033,12 @@ async function renderResult(activity) {
     if (!questionsByTextBase.has(question.textBaseId)) questionsByTextBase.set(question.textBaseId, []);
     questionsByTextBase.get(question.textBaseId).push(question);
   }
-  $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div><button class="button secondary" data-action="new-activity">Nova atividade</button></div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos em ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.correct ?? 0}</strong><span>acertos</span></div><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div>${activity.config?.negativeScoring ? `<div class="result-score-note">Pontuação líquida: ${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</div>` : ''}</article>${resultBreakdown}<div class="result-review-heading"><div class="eyebrow">REVISÃO DAS RESPOSTAS</div><h2>Questões e correções</h2></div><div>${questions.map((q,index) => {
+  const returnPage = state.activityResultReturnPage;
+  const returnLabel = returnPage === 'home' ? 'Voltar ao início' : returnPage === 'performance' ? 'Voltar ao desempenho' : 'Nova atividade';
+  const returnButton = returnPage
+    ? `<button class="button secondary" data-page="${safeAttr(returnPage)}">${returnLabel}</button>`
+    : '<button class="button secondary" data-action="new-activity">Nova atividade</button>';
+  $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div>${returnButton}</div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos em ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.correct ?? 0}</strong><span>acertos</span></div><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div>${activity.config?.negativeScoring ? `<div class="result-score-note">Pontuação líquida: ${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</div>` : ''}</article>${resultBreakdown}<div class="result-review-heading"><div class="eyebrow">REVISÃO DAS RESPOSTAS</div><h2>Questões e correções</h2></div><div>${questions.map((q,index) => {
     const answer = state.activityAnswers.get(q.id) || { id: `${activity.id}::${q.id}`, response: '', correctionReleased: true };
     const textBase = textBaseById(q.textBaseId);
     const showTextBase = Boolean(textBase && !renderedResultTextBases.has(q.textBaseId));
@@ -2646,7 +2673,7 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.5</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.6</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
   <label class="check-row package-enem-toggle"><input id="packageTaskEnemToggle" type="checkbox"/><span><b>Criar como prova do ENEM</b></span></label>
   <section class="package-enem-panel hidden" id="packageTaskEnemPanel"><div class="task-builder-section-title"><div><b>Áreas da prova</b><small>Selecione ao menos uma área disponível neste pacote.</small></div></div><div class="package-enem-area-grid" id="packageTaskEnemAreas"></div><label class="check-row"><input id="packageTaskEnemExcludeSolved" type="checkbox" checked/><span><b>Não repetir questões já resolvidas na plataforma</b></span></label><label class="check-row"><input id="packageTaskEnemTimerEnabled" type="checkbox" checked/><span><b>Usar cronômetro</b></span></label><div class="enem-time-grid"><label>1º dia · minutos<input id="packageTaskEnemDay1Minutes" type="number" min="1" max="600" value="330"/></label><label>2º dia · minutos<input id="packageTaskEnemDay2Minutes" type="number" min="1" max="600" value="300"/></label></div><div class="package-enem-availability" id="packageTaskEnemAvailability">Selecione as áreas para verificar a disponibilidade.</div></section>
@@ -3022,7 +3049,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.10.5', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.10.6', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3655,14 +3682,14 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  if (await getSetting(state.db, 'appVersion', '') !== '1.10.5') await setSetting(state.db, 'appVersion', '1.10.5');
+  if (await getSetting(state.db, 'appVersion', '') !== '1.10.6') await setSetting(state.db, 'appVersion', '1.10.6');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
 }
 
 function showSettings() { pageNavigate('settings'); }
-function newActivityFromBuilder() { state.currentActivity = null; clearInterval(state.activityTimer); pageNavigate('activity'); renderActivityBuilder(); }
+function newActivityFromBuilder() { state.currentActivity = null; state.activityResultReturnPage = null; clearInterval(state.activityTimer); pageNavigate('activity'); renderActivityBuilder(); }
 async function pauseCurrentActivity() {
   const activity = state.currentActivity;
   if (!activity || activity.status !== 'running') return;
@@ -4079,7 +4106,7 @@ document.addEventListener('click', async event => {
       if (state.importTaskDraft) { state.importTaskDraft.filters={areas:[],subjects:[],topics:[]}; state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); }
     }
     else if (action === 'start-pending-task') await startPendingTask(actionButton.dataset.id);
-    else if (action === 'view-activity-result') { const activity=state.data.activities.find(item=>item.id===actionButton.dataset.id&&item.status==='completed'); if(activity){state.currentActivity=activity;pageNavigate('activity');await renderResult(activity);} }
+    else if (action === 'view-activity-result') { const activity=state.data.activities.find(item=>item.id===actionButton.dataset.id&&item.status==='completed'); if(activity){state.activityResultReturnPage=state.page==='home'?'home':'performance';state.currentActivity=activity;pageNavigate('activity');await renderResult(activity);} }
     else if (action === 'delete-pending-task') await deletePendingTask(actionButton.dataset.id);
     else if (action === 'create-pending-topic-task') await createPendingTopicTask(actionButton.dataset.subject,actionButton.dataset.topic);
     else if (action === 'clear-package-filters') { $('#packageSearch').value=''; $('#packageStatusFilter').value=''; $('#packageSort').value='recent'; renderPackageHistory(); }
@@ -4421,7 +4448,7 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    if (await getSetting(state.db, 'appVersion', '') !== '1.10.5') await setSetting(state.db, 'appVersion', '1.10.5');
+    if (await getSetting(state.db, 'appVersion', '') !== '1.10.6') await setSetting(state.db, 'appVersion', '1.10.6');
     await refreshData(false);
     // Load a previously running activity before renderAll(). renderAll() can
     // auto-resume one itself; doing both here used to query the same answers
@@ -4434,7 +4461,7 @@ async function initialize() {
     renderAll();
     scheduleLegacyPackageCleanup();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.10.5',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.10.6',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
