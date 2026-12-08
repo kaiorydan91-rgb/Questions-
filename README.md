@@ -1,4 +1,17 @@
-# Grafia Questions — versão 1.10.5
+# Grafia Questions — versão 1.10.6
+
+## Atualização 1.10.6 — revisão pelo histórico e contador de questões marcadas
+
+- As três atividades recentes da tela inicial agora são acionáveis. Ao tocar em uma delas, a plataforma reabre a revisão completa daquela tentativa, com respostas escolhidas, gabarito, comentários, imagens e correções já registradas.
+- A revisão aberta pelo início ou pelo desempenho oferece um retorno direto para a tela de origem, sem iniciar uma nova atividade nem alterar a tentativa histórica.
+- O mini-histórico também permanece acessível quando uma atividade concluída não contém respostas válidas; nesses casos, o aproveitamento geral aparece como indisponível (`—`).
+- Durante uma atividade, o painel de navegação mostra a quantidade de questões marcadas para revisar. O total é carregado ao retomar uma atividade e atualizado imediatamente ao marcar ou desmarcar uma questão.
+- Nenhuma estrutura de dados, schema Grafia 2.0.0 ou store do IndexedDB foi alterada. Os recursos usam as respostas e atividades já salvas.
+- Validação: testes automatizados, sintaxe dos módulos, referências de cache e estrutura HTML.
+
+---
+
+# Histórico anterior — versão 1.10.5
 
 ## Atualização 1.10.5 — correção visual e personalização da prova ENEM
 
