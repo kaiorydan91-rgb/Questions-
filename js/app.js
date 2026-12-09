@@ -1,7 +1,7 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.6';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.6';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.6';
-import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.6';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.7';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.7';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.7';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.7';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -16,6 +16,7 @@ let sortedQuestionsSource = null;
 let sortedQuestionsCache = [];
 let activityTopicCache = { questions: null, topics: null, items: [], counts: new Map() };
 let bankSearchTimer = null;
+let librarySearchTimer = null;
 let questionMapSource = null;
 let questionByIdMap = new Map();
 let textBaseMapSource = null;
@@ -179,7 +180,8 @@ const state = {
   activityAnswers: new Map(), activityTimer: null, activityStart: null, intervalCorrectionPromise: null,
   reviewFilter: 'due', assetUrls: new Map(), restoreDraft: null, restoreConflicts: [], restoreChoices: {}, bankPage: 1, pendingBackup: null, finishingActivityId: null,
   bankTab: 'questions', performancePeriod: 'all', performanceArea: '', performanceSubject: '', performanceTopic: '', importTaskDraft: null, selectedPackageKeys: new Set(),
-  activityFilters: { areas: [], subjects: [], topics: [] },
+  libraryTab: 'notes', librarySearch: '', librarySubject: '', librarySort: 'recent',
+  activityFilters: { areas: [], subjects: [], topics: [], schemaV2Only: false },
   activityTopicPickerOpen: false, activityTopicSearch: '', longPressTimer: null, longPressFiredAt: 0, longPressPointerId: null
 };
 
@@ -384,7 +386,7 @@ function pageNavigate(page) {
   if (page === 'home') renderHome();
   if (page === 'bank') { renderBank(); renderPackageHistory(); setBankTab(state.bankTab); }
   if (page === 'activity') { if (state.currentActivity?.status === 'running') { renderSession(); startActivityTimer(); } else renderActivityBuilder(); }
-  if (page === 'performance') renderPerformance();
+  if (page === 'performance') { renderPerformance(); void refreshPerformanceSnapshot(); }
   if (page === 'reviews') renderReviews();
   if (page === 'library') renderLibrary();
   if (page === 'settings') renderSettings();
@@ -598,6 +600,40 @@ function takeUnitsForQuestionCount(units, amount) {
   }
   return selected;
 }
+function schemaV2QuestionIds(packageKeys = null) {
+  const allowedKeys = Array.isArray(packageKeys) && packageKeys.length
+    ? new Set(packageKeys.map(value => String(value)))
+    : null;
+  const ids = new Set();
+  for (const record of state.data.imports || []) {
+    if (String(record.packageSchemaVersion || '') !== '2.0.0') continue;
+    const recordKeys = [record.packageId, record.id].filter(Boolean).map(String);
+    if (allowedKeys && !recordKeys.some(key => allowedKeys.has(key))) continue;
+    for (const id of importRecordQuestionIds(record)) ids.add(String(id));
+  }
+  return ids;
+}
+function filterQuestionsBySchemaV2(questions, enabled = false, packageKeys = null) {
+  if (!enabled) return Array.isArray(questions) ? questions : [];
+  const ids = schemaV2QuestionIds(packageKeys);
+  return (Array.isArray(questions) ? questions : []).filter(question => ids.has(String(question.id)));
+}
+
+function activitySchemaFilterEnabled(config = null) {
+  return typeof config?.filters?.schemaV2Only === 'boolean'
+    ? config.filters.schemaV2Only
+    : Boolean(state.activityFilters.schemaV2Only);
+}
+function applyActivitySchemaFilter(ids, config = null) {
+  const enabled = activitySchemaFilterEnabled(config);
+  const sourceIds = (Array.isArray(ids) ? ids : []).map(String);
+  if (!enabled) return sourceIds;
+  const candidates = filterQuestionsBySchemaV2(sourceIds.map(id => questionById(id)).filter(Boolean), true);
+  const completeGroups = keepOnlyCompleteTextBaseGroups(candidates, (state.data.questions || []).map(question => String(question.id)));
+  const allowed = new Set(completeGroups.map(question => String(question.id)));
+  return sourceIds.filter(id => allowed.has(id));
+}
+
 function eligibleQuestions() {
   const { areas, subjects, topics } = state.activityFilters;
   const difficulty = $('#activityDifficulty').value;
@@ -607,15 +643,19 @@ function eligibleQuestions() {
   const completedActivityIds = new Set(state.data.activities.filter(item => item.status === 'completed').map(item => item.id));
   const answeredIds = new Set(state.data.answers.filter(a => completedActivityIds.has(a.activityId) && a.response !== '' && a.response != null && a.isCorrect != null).map(a => a.questionId));
   const dueIds = new Set(state.data.reviews.filter(r => r.status !== 'completed' && Date.parse(r.dueAt) <= Date.now()).map(r => r.questionId));
+  const schemaV2Ids = state.activityFilters.schemaV2Only ? schemaV2QuestionIds() : null;
   const filtered = state.data.questions.filter(q => {
+    const schemaMatch = !schemaV2Ids || schemaV2Ids.has(String(q.id));
     const areaMatch = !areas.length || areas.includes(questionArea(q));
     const subjectMatch = !subjects.length || subjects.includes(questionSubject(q));
     const contentMatch = !hasContentFilters || (areaMatch && subjectMatch);
     const questionTopics = topicValues(q).map(normalizeSearch);
     const topicMatch = !normalizedTopics.length || normalizedTopics.some(topic => questionTopics.some(value => value.includes(topic)));
-    return contentMatch && topicMatch && (!difficulty || q.difficulty === difficulty) && (includeSolved || !answeredIds.has(q.id));
+    return schemaMatch && contentMatch && topicMatch && (!difficulty || q.difficulty === difficulty) && (includeSolved || !answeredIds.has(q.id));
   }).map(q => ({ ...q, isDue: dueIds.has(q.id) }));
-  return keepOnlyCompleteTextBaseGroups(filtered, state.data.questions.map(q => q.id));
+  return state.activityFilters.schemaV2Only
+    ? keepOnlyCompleteTextBaseGroups(filtered, state.data.questions.map(q => q.id))
+    : filtered;
 }
 function buildActivityTopicCatalog() {
   const questions = state.data.questions || [];
@@ -715,7 +755,7 @@ function renderSavedActivities() {
   const answersByActivity = new Map();
   for (const answer of state.data.answers) {
     if (!answersByActivity.has(answer.activityId)) answersByActivity.set(answer.activityId, new Map());
-    answersByActivity.get(answer.activityId).set(answer.questionId, answer);
+    answersByActivity.get(answer.activityId).set(String(answer.questionId), answer);
   }
   $('#savedActivitiesList').innerHTML = saved.map(activity => {
     const questions = (activity.questionIds || []).map(questionById).filter(Boolean);
@@ -775,14 +815,14 @@ function isEnemEligibleQuestion(question) {
   const answer = String(question.answer || '').trim().toUpperCase();
   return keys.includes(answer);
 }
-function eligibleEnemQuestions(areas = selectedEnemAreas(), excludeSolved = true, questionUniverse = state.data.questions || []) {
+function eligibleEnemQuestions(areas = selectedEnemAreas(), excludeSolved = true, questionUniverse = state.data.questions || [], schemaV2Only = false, packageKeys = null) {
   // ENEM mode uses only the selected areas. Subject, topic, difficulty, amount and
   // ordinary activity filters intentionally do not constrain a full exam. The
   // source universe can be restricted to an imported package without pulling in
   // sibling questions that are not part of that package.
   const selected = new Set((areas || []).filter(area => ENEM_AREA_ORDER.includes(area)));
   if (!selected.size) return [];
-  const universe = Array.isArray(questionUniverse) ? questionUniverse : [];
+  const universe = filterQuestionsBySchemaV2(Array.isArray(questionUniverse) ? questionUniverse : [], schemaV2Only, packageKeys);
   const answeredIds = excludeSolved ? resolvedQuestionIds() : new Set();
   const candidates = universe.filter(question =>
     selected.has(questionArea(question)) &&
@@ -868,7 +908,7 @@ function renderEnemBuilder(availableQuestions = null) {
 
   const areas = selectedEnemAreas();
   const excludeSolved = $('#enemExcludeSolved')?.checked !== false;
-  const pool = eligibleEnemQuestions(areas, excludeSolved);
+  const pool = eligibleEnemQuestions(areas, excludeSolved, state.data.questions || [], state.activityFilters.schemaV2Only);
   const counts = Object.fromEntries(areas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
   const missing = areas.filter(area => counts[area] < 45);
   const languageSplit = requiresEnemEnglishSplit(areas) ? enemEnglishSplitCounts(pool) : null;
@@ -883,7 +923,7 @@ function renderEnemBuilder(availableQuestions = null) {
     ? 'A prova será montada somente com as áreas marcadas.'
     : missingLabels.length
       ? `Banco insuficiente: ${missingLabels.join(' · ')}`
-      : `Distribuição estratégica pronta · ${excludeSolved ? 'questões resolvidas excluídas' : 'questões resolvidas permitidas'}`;
+      : `Distribuição estratégica pronta · ${excludeSolved ? 'questões resolvidas excluídas' : 'questões resolvidas permitidas'}${state.activityFilters.schemaV2Only ? ' · somente schema 2.0.0' : ''}`;
   button.textContent = areas.length ? `Montar prova ENEM · ${targetCount} questões ↗` : 'Selecione as áreas';
   button.disabled = !areas.length || missing.length > 0 || languageMissing;
 }
@@ -894,6 +934,8 @@ async function createEnemExamTasks({
   excludeSolved = $('#enemExcludeSolved')?.checked !== false,
   source = null,
   sourceName = '',
+  schemaV2Only = state.activityFilters.schemaV2Only,
+  sourcePackageKeys = null,
   timerEnabled = true,
   day1Minutes = 330,
   day2Minutes = 300
@@ -916,7 +958,7 @@ async function createEnemExamTasks({
     return false;
   }
   const universe = Array.isArray(questionUniverse) ? questionUniverse : [];
-  const pool = eligibleEnemQuestions(selectedAreas, excludeSolved, universe);
+  const pool = eligibleEnemQuestions(selectedAreas, excludeSolved, universe, schemaV2Only, sourcePackageKeys);
   const counts = Object.fromEntries(selectedAreas.map(area => [area, pool.filter(question => questionArea(question) === area).length]));
   const missing = selectedAreas.filter(area => counts[area] < 45);
   const languageSplit = requiresEnemEnglishSplit(selectedAreas) ? enemEnglishSplitCounts(pool) : null;
@@ -993,7 +1035,7 @@ async function createEnemExamTasks({
         ...DEFAULT_ACTIVITY_CONFIG,
         correctionMode: 'end', commentMode: 'available', navigationMode: 'free',
         timerEnabled: Boolean(timerEnabled), timerMinutes, negativeScoring: false, strategy: 'enem-strategic',
-        exam: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, questionCount, excludeSolved, strategyVersion: ENEM_STRATEGY_VERSION, strategyReport: dayAreas.map(area => ({ area, segments: strategyByArea.get(area) || [] })) }
+        exam: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, questionCount, excludeSolved, schemaV2Only: Boolean(schemaV2Only), strategyVersion: ENEM_STRATEGY_VERSION, strategyReport: dayAreas.map(area => ({ area, segments: strategyByArea.get(area) || [] })) }
       }),
       schemaVersion: 1
     });
@@ -1010,8 +1052,6 @@ function renderActivityBuilder() {
   renderPendingTasks();
   renderSavedActivities();
   if (state.currentActivity?.status === 'running') {
-    $('#pendingTaskSection')?.classList.add('hidden');
-    $('#savedActivitiesSection')?.classList.add('hidden');
     $('.activity-layout').classList.add('hidden');
     $('#activityNoQuestions').classList.add('hidden');
     $('#activitySession').classList.remove('hidden');
@@ -1024,6 +1064,8 @@ function renderActivityBuilder() {
   $('#eligibleHint').textContent = '';
   $('#createActivity').disabled = available.length === 0;
   $('#activityNoQuestions').classList.toggle('hidden', state.data.questions.length > 0);
+  const schemaToggle = $('#activitySchemaV2Only');
+  if (schemaToggle) schemaToggle.checked = Boolean(state.activityFilters.schemaV2Only);
   $('#activityAreaFilters').innerHTML = Object.keys(SUBJECTS).map(area => `<button type="button" class="filter-chip ${state.activityFilters.areas.includes(area) ? 'selected' : ''}" data-activity-area="${safeAttr(area)}" aria-pressed="${state.activityFilters.areas.includes(area)}">${escapeHTML(area)}</button>`).join('');
   $('#activitySubjectFilters').innerHTML = Object.values(SUBJECTS).flat().map(subject => `<button type="button" class="filter-chip ${state.activityFilters.subjects.includes(subject) ? 'selected' : ''}" data-activity-subject="${safeAttr(subject)}" aria-pressed="${state.activityFilters.subjects.includes(subject)}">${escapeHTML(subject)}</button>`).join('');
   const picker = $('#activityTopicPicker');
@@ -1164,7 +1206,7 @@ async function makeActivity() {
     questionIds: selected.map(q => q.id), status: 'running', createdAt: nowISO(), startedAt: nowISO(), activeSince: nowISO(), elapsedSecs: 0,
     config: {
       ...activityConfigFromBuilder(strategy),
-      filters: { areas: [...state.activityFilters.areas], subjects: [...state.activityFilters.subjects], topics: [...state.activityFilters.topics], difficulty: $('#activityDifficulty').value },
+      filters: { areas: [...state.activityFilters.areas], subjects: [...state.activityFilters.subjects], topics: [...state.activityFilters.topics], difficulty: $('#activityDifficulty').value, schemaV2Only: Boolean(state.activityFilters.schemaV2Only) },
       includeSolved: Boolean($('#includeSolved')?.checked)
     }, schemaVersion: 1
   };
@@ -1628,8 +1670,8 @@ function setCurrentActivityNavigationQuestion(questionId) {
 }
 function syncActivityNavigationFromScroll() {
   activityNavigationFrame = null;
-  if (!state.currentActivity || state.currentActivity.status !== 'running' || state.page !== 'activity') return;
-  const cards = $$('[data-question-card]');
+  if (!state.currentActivity || !['running', 'completed'].includes(state.currentActivity.status) || state.page !== 'activity') return;
+  const cards = state.currentActivity.status === 'completed' ? $$('[data-result-question]') : $$('[data-question-card]');
   if (!cards.length) return;
   const anchor = Math.min(Math.max(110, window.innerHeight * .24), 230);
   let activeCard = null;
@@ -1641,7 +1683,7 @@ function syncActivityNavigationFromScroll() {
     if (distance < bestDistance) { bestDistance = distance; activeCard = card; }
   }
   if (!activeCard) return;
-  setCurrentActivityNavigationQuestion(activeCard.dataset.questionCard);
+  setCurrentActivityNavigationQuestion(activeCard.dataset.questionCard || activeCard.dataset.resultQuestion);
 }
 function scheduleActivityNavigationSync() {
   if (activityNavigationFrame != null) return;
@@ -1660,7 +1702,9 @@ function unbindActivityNavigationSync() {
 }
 function bindActivityNavigationSync() {
   unbindActivityNavigationSync();
-  const cards = $$('[data-question-card]');
+  const resultMode = state.currentActivity?.status === 'completed';
+  if (!state.currentActivity || !['running', 'completed'].includes(state.currentActivity.status) || state.page !== 'activity') return;
+  const cards = resultMode ? $$('[data-result-question]') : $$('[data-question-card]');
   if (!cards.length) return;
   if ('IntersectionObserver' in window) {
     activityQuestionObserver = new IntersectionObserver(entries => {
@@ -1668,7 +1712,7 @@ function bindActivityNavigationSync() {
       if (!visible.length) return;
       const anchor = Math.min(Math.max(110, window.innerHeight * .24), 230);
       visible.sort((a, b) => Math.abs(a.boundingClientRect.top - anchor) - Math.abs(b.boundingClientRect.top - anchor));
-      setCurrentActivityNavigationQuestion(visible[0].target.dataset.questionCard);
+      setCurrentActivityNavigationQuestion(visible[0].target.dataset.questionCard || visible[0].target.dataset.resultQuestion);
     }, { root: null, rootMargin: '-22% 0px -68% 0px', threshold: 0 });
     cards.forEach(card => activityQuestionObserver.observe(card));
     return;
@@ -1716,6 +1760,8 @@ function renderActivityQuestionCard(q, index, options = {}) {
 
 async function renderSession() {
   if (!state.currentActivity) return;
+  renderPendingTasks();
+  renderSavedActivities();
   let activity = state.currentActivity;
   await loadActivityAnswers(activity.id);
   await autoCorrectIntervalAnswers({ silent: true });
@@ -1726,7 +1772,7 @@ async function renderSession() {
     state.currentActivity = activity;
     state.data.activities = state.data.activities.map(item => item.id === activity.id ? activity : item);
   }
-  const questions = activity.questionIds.map(questionById).filter(Boolean);
+  const questions = (Array.isArray(activity.questionIds) ? activity.questionIds : []).map(questionById).filter(Boolean);
   const units = buildQuestionUnits(questions);
   const displayQuestions = flattenQuestionUnits(units);
   const questionIndex = new Map(displayQuestions.map((q,index)=>[q.id,index]));
@@ -1751,8 +1797,7 @@ async function renderSession() {
     return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
   }).join('');
   const initialMarkedCount = markedQuestionCount(activity);
-  const markedLabel = initialMarkedCount === 1 ? 'marcada' : 'marcadas';
-  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões${examMeta} · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><div class="exam-nav-heading"><h3>Navegação</h3><span class="exam-marked-count" id="examMarkedCount" aria-live="polite" aria-label="${initialMarkedCount} questão(ões) marcada(s) para revisar">${initialMarkedCount} ${markedLabel}</span></div><div class="exam-number-grid" id="examNumberGrid">${numberGridHtml}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
+  const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões${examMeta} · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><div class="exam-nav-heading"><h3>Navegação</h3><span class="exam-marked-count ${initialMarkedCount ? 'has-marks' : ''}" id="examMarkedCount" aria-live="polite" aria-label="${initialMarkedCount} questão(ões) marcada(s) para revisar">${initialMarkedCount}</span></div><div class="exam-number-grid" id="examNumberGrid">${numberGridHtml}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
   $('#activitySession').innerHTML = html;
   $('.activity-layout').classList.add('hidden');
@@ -1893,15 +1938,21 @@ async function setConfidence(questionId, confidence) {
 }
 
 function markedQuestionCount(activity = state.currentActivity) {
-  if (!activity?.questionIds?.length) return 0;
-  return activity.questionIds.reduce((total, id) => total + (state.activityAnswers.get(id)?.markedForReview ? 1 : 0), 0);
+  if (!Array.isArray(activity?.questionIds) || !activity.questionIds.length) return 0;
+  let count = 0;
+  for (const id of activity.questionIds) {
+    const cached = state.activityAnswers.get(id);
+    const stored = cached?.activityId === activity.id ? cached : answerById(`${activity.id}::${id}`);
+    if (stored?.activityId === activity.id && stored.markedForReview) count++;
+  }
+  return count;
 }
 function updateMarkedQuestionCounter() {
   const counter = $('#examMarkedCount');
   if (!counter) return;
   const count = markedQuestionCount();
-  const label = count === 1 ? 'marcada' : 'marcadas';
-  counter.textContent = `${count} ${label}`;
+  counter.textContent = String(count);
+  counter.classList.toggle('has-marks', count > 0);
   counter.setAttribute('aria-label', `${count} questão(ões) marcada(s) para revisar`);
 }
 async function toggleReviewMark(questionId) {
@@ -2008,7 +2059,7 @@ async function finishActivity(timeExpired = false) {
 }
 async function renderResult(activity) {
   unbindActivityNavigationSync();
-  const questions = activity.questionIds.map(questionById).filter(Boolean);
+  const questions = (Array.isArray(activity.questionIds) ? activity.questionIds : []).map(questionById).filter(Boolean);
   await loadActivityAnswers(activity.id);
   const result = activity.result || {};
   const activityRecords = activityPerformanceRecords(activity);
@@ -2026,6 +2077,12 @@ async function renderResult(activity) {
   };
   const resultBreakdown = `<section class="glass-card result-breakdown"><div class="eyebrow">DIAGNÓSTICO DA ATIVIDADE</div><div class="result-breakdown-grid"><div><h3>Por matéria</h3>${renderResultBreakdown(question=>questionSubject(question)||questionArea(question))}</div><div><h3>Por dificuldade</h3>${renderResultBreakdown(question=>question.difficulty||'Sem nível')}</div></div></section>`;
   const resultConfig = normalizeActivityConfig({ ...(activity.config || {}), correctionMode: 'end' });
+  const resultNavHtml = questions.map((question,index) => {
+    const answer = state.activityAnswers.get(question.id) || {};
+    const navAnswer = navigationResponseLabel(question, answer.response);
+    return `<button class="exam-number ${responseIsComplete(question, answer.response) ? 'answered' : ''} ${answer.markedForReview ? 'review-mark' : ''} ${answer.isCorrect === true ? 'correct-result' : ''}" data-jump="${safeAttr(question.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
+  }).join('');
+  const resultMarkedCount = markedQuestionCount(activity);
   const renderedResultTextBases = new Set();
   const questionsByTextBase = new Map();
   for (const question of questions) {
@@ -2038,19 +2095,19 @@ async function renderResult(activity) {
   const returnButton = returnPage
     ? `<button class="button secondary" data-page="${safeAttr(returnPage)}">${returnLabel}</button>`
     : '<button class="button secondary" data-action="new-activity">Nova atividade</button>';
-  $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div>${returnButton}</div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos em ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.correct ?? 0}</strong><span>acertos</span></div><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div>${activity.config?.negativeScoring ? `<div class="result-score-note">Pontuação líquida: ${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</div>` : ''}</article>${resultBreakdown}<div class="result-review-heading"><div class="eyebrow">REVISÃO DAS RESPOSTAS</div><h2>Questões e correções</h2></div><div>${questions.map((q,index) => {
+  $('#activitySession').innerHTML = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">RESULTADO DA ATIVIDADE</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">Concluída em ${formatDate(activity.endedAt, true)} · ${durationLabel(result.durationSecs)}</div></div>${returnButton}</div><article class="glass-card result-hero"><div class="eyebrow">APROVEITAMENTO</div><div class="result-score"><strong>${result.percentage ?? 0}%</strong><span>${result.correct ?? 0} acertos em ${result.total ?? 0} questões</span></div><div class="metric-row"><div class="metric"><strong>${result.correct ?? 0}</strong><span>acertos</span></div><div class="metric"><strong>${result.wrong ?? 0}</strong><span>erros</span></div><div class="metric"><strong>${result.blank ?? 0}</strong><span>em branco</span></div><div class="metric"><strong>${durationLabel(result.durationSecs)}</strong><span>tempo</span></div></div>${activity.config?.negativeScoring ? `<div class="result-score-note">Pontuação líquida: ${Number(result.netScore ?? 0).toFixed(2).replace('.', ',')}</div>` : ''}</article>${resultBreakdown}<div class="result-review-heading"><div class="eyebrow">REVISÃO DAS RESPOSTAS</div><h2>Questões e correções</h2></div><div class="exam-layout result-exam-layout"><div class="exam-questions result-questions">${questions.map((q,index) => {
     const answer = state.activityAnswers.get(q.id) || { id: `${activity.id}::${q.id}`, response: '', correctionReleased: true };
     const textBase = textBaseById(q.textBaseId);
     const showTextBase = Boolean(textBase && !renderedResultTextBases.has(q.textBaseId));
     if (showTextBase) renderedResultTextBases.add(q.textBaseId);
     const finalAnswer = { ...answer, correctionReleased: true, isCorrect: responseIsComplete(q, answer.response) ? responseIsCorrect(q, answer.response) : null };
     const readonlyConfig = { ...resultConfig, correctionMode: 'immediate' };
-    return `<article class="result-question" data-result-question="${safeAttr(q.id)}">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questionsByTextBase.get(q.textBaseId) || [q])}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(questionSubject(q) || questionArea(q) || '')}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement" data-result-statement-for="${safeAttr(q.id)}">${renderQuestionComposition(q)}</div>${renderResponseOptions(q, answer.response || '', finalAnswer, readonlyConfig, true)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}${renderQuestionFeedback(q, finalAnswer, resultConfig, true)}<button class="text-button result-open-question" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
-  }).join('')}</div><div class="exam-bottom"><button class="button secondary" data-page="performance">Ver desempenho</button><button class="button primary" data-action="new-activity">Voltar ao gerador</button></div></div>`;
+    return `<article class="result-question" data-result-question="${safeAttr(q.id)}" id="exam-q-${safeAttr(q.id)}">${showTextBase ? `<div class="base-text" id="result-base-${safeAttr(q.textBaseId)}"><b>${escapeHTML(textBase.title || 'Texto-base')}</b><div class="base-content" data-result-textbase-for="${safeAttr(q.id)}">${renderTextBaseContent(textBase, questionsByTextBase.get(q.textBaseId) || [q])}</div></div>` : ''}<h3><span>Questão ${index+1} · ${escapeHTML(questionSubject(q) || questionArea(q) || '')}</span></h3>${!showTextBase && textBase ? `<a class="base-return" href="#result-base-${safeAttr(q.textBaseId)}">↩ Ver texto-base</a>` : ''}<div class="result-statement" data-result-statement-for="${safeAttr(q.id)}">${renderQuestionComposition(q)}</div>${renderResponseOptions(q, answer.response || '', finalAnswer, readonlyConfig, true)}${renderQuestionImages(q,['after_alternatives','after-alternatives'])}${renderQuestionTables(q,['after_alternatives','after-alternatives'])}${renderQuestionEquations(q,['after_alternatives','after-alternatives'])}${renderQuestionFeedback(q, finalAnswer, resultConfig, true)}<button class="text-button result-open-question" data-open-question="${safeAttr(q.id)}">Abrir questão completa ↗</button></article>`;
+  }).join('')}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><div class="exam-nav-heading"><h3>Navegação</h3><span class="exam-marked-count ${resultMarkedCount ? 'has-marks' : ''}" id="examMarkedCount" aria-live="polite" aria-label="${resultMarkedCount} questão(ões) marcada(s) para revisar">${resultMarkedCount}</span></div><div class="exam-number-grid" id="examNumberGrid">${resultNavHtml}</div></section></aside></div><div class="exam-bottom"><button class="button secondary" data-page="performance">Ver desempenho</button><button class="button primary" data-action="new-activity">Voltar ao gerador</button></div></div>`;
   unobserveAssetImages($('#activitySession'));
   $('.activity-layout').classList.add('hidden');
-  $('#pendingTaskSection')?.classList.add('hidden');
-  $('#savedActivitiesSection')?.classList.add('hidden');
+  renderPendingTasks();
+  renderSavedActivities();
   $('#activityNoQuestions').classList.add('hidden');
   $('#activitySession').classList.remove('hidden');
   await hydrateAssetImages($('#activitySession'));
@@ -2059,6 +2116,7 @@ async function renderResult(activity) {
     applyTextMarks($(`[data-result-statement-for="${CSS.escape(question.id)}"]`), marks, 'statement', getQuestionHighlightColor(question));
     applyTextMarks($(`[data-result-textbase-for="${CSS.escape(question.id)}"]`), marks, 'textBase', getQuestionHighlightColor(question));
   }
+  bindActivityNavigationSync();
 }
 
 async function computeQuestionAccuracy() {
@@ -2072,6 +2130,9 @@ async function computeQuestionAccuracy() {
   return map;
 }
 function renderPerformance() {
+  try {
+  // A successful render must clear a warning left by an earlier failed refresh.
+  $('#performanceError')?.classList.add('hidden');
   const allCompleted = (state.data.activities || []).filter(activity => activity.status === 'completed')
     .sort((a,b) => Date.parse(a.endedAt || a.createdAt) - Date.parse(b.endedAt || b.createdAt));
   const period = state.performancePeriod || 'all';
@@ -2095,7 +2156,7 @@ function renderPerformance() {
   const answersByActivity = new Map();
   for (const answer of state.data.answers || []) {
     if (!answersByActivity.has(answer.activityId)) answersByActivity.set(answer.activityId, new Map());
-    answersByActivity.get(answer.activityId).set(answer.questionId, answer);
+    answersByActivity.get(answer.activityId).set(String(answer.questionId), answer);
   }
   const matchesQuestion = question => Boolean(question) && (!filters.area || questionArea(question) === filters.area) && (!filters.subject || questionSubject(question) === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
   const buildActivityData = activities => activities.map(activity => ({ activity, records: activityPerformanceRecords(activity, answersByActivity).filter(record => matchesQuestion(record.question)) })).filter(item => item.records.length);
@@ -2233,6 +2294,37 @@ function renderPerformance() {
     return `<div class="history-row"><span><b>${escapeHTML(item.activity.title || 'Atividade sem título')}</b><small>${formatDate(item.activity.endedAt || item.activity.createdAt)} · ${hits} acertos · ${errors} erros · ${blanks} em branco · ${records.length} questões no filtro · ${durationLabel(item.activity.durationSecs)}</small></span><span class="activity-history-actions"><strong class="history-score">${score}%</strong><button class="text-button" data-action="edit-activity-title" data-id="${safeAttr(item.activity.id)}">Renomear</button><button class="text-button" data-action="view-activity-result" data-id="${safeAttr(item.activity.id)}">Ver resultado</button></span></div>`;
   }).join('') || '<div class="empty-inline">Nenhuma atividade concluída no período.</div>';
   renderTriEstimate(answeredRecords.map(record => record.answer), activityData.map(item=>item.activity), filters, answersByActivity);
+  } catch (error) {
+    console.error('Falha ao calcular o desempenho:', error);
+    $('#performanceData')?.classList.add('hidden');
+    $('#performanceEmpty')?.classList.add('hidden');
+    $('#performanceNoResults')?.classList.add('hidden');
+    const errorPanel = $('#performanceError');
+    if (errorPanel) { errorPanel.classList.remove('hidden'); errorPanel.textContent = 'Não foi possível montar os indicadores com os dados atuais. Atualize a análise; seus registros continuam salvos.'; }
+  }
+}
+
+let performanceRefreshSequence = 0;
+async function refreshPerformanceSnapshot() {
+  const sequence = ++performanceRefreshSequence;
+  const db = state.db;
+  if (!db) return;
+  const status = $('#performanceSync');
+  if (status) status.textContent = 'Atualizando dados registrados…';
+  try {
+    const [activities, answers, questions, reviews, settings] = await Promise.all([
+      getAll(db, 'activities'), getAll(db, 'answers'), getAll(db, 'questions'), getAll(db, 'reviews'), getAll(db, 'settings')
+    ]);
+    if (sequence !== performanceRefreshSequence || db !== state.db) return;
+    Object.assign(state.data, { activities, answers, questions, reviews, settings });
+    questionMapSource = null; sortedQuestionsSource = null; answerMapSource = null;
+    resolvedQuestionCache = { questions: null, answers: null, ids: new Set() };
+    if (state.page === 'performance') renderPerformance();
+    if (status && state.page === 'performance') status.textContent = 'Dados atualizados com o histórico local.';
+  } catch (error) {
+    console.error('Falha ao atualizar dados de desempenho:', error);
+    if (status && state.page === 'performance') status.textContent = 'Não foi possível atualizar automaticamente. Seus dados locais não foram alterados.';
+  }
 }
 
 function errorReasonLabel(value) {
@@ -2244,7 +2336,7 @@ function validTriParameters(question) {
   return Boolean(tri && ['a','b','c'].every(key => tri[key] !== null && tri[key] !== undefined && tri[key] !== '') && Number.isFinite(Number(tri.a)) && Number.isFinite(Number(tri.b)) && Number.isFinite(Number(tri.c)) && Number(tri.a) > 0 && Number(tri.c) >= 0 && Number(tri.c) < 1);
 }
 function estimateTriTheta(records) {
-  const items = records.filter(record => record.hasResponse && validTriParameters(record.question)).map(record => ({
+  const items = records.filter(record => record.hasResponse && validTriParameters(record.question)).slice(-300).map(record => ({
     a: Number(record.question.triParameters.a), b: Number(record.question.triParameters.b), c: Number(record.question.triParameters.c), correct: Boolean(record.isCorrect)
   }));
   if (items.length < 5) return null;
@@ -2281,10 +2373,11 @@ function calculateDifficultyConsistency(records) {
 function activityPerformanceRecords(activity, answersByActivity = null) {
   const answers = answersByActivity
     ? (answersByActivity.get(activity.id) || new Map())
-    : new Map(state.data.answers.filter(answer => answer.activityId === activity.id).map(answer => [answer.questionId, answer]));
-  return activity.questionIds.map(id => {
+    : new Map((state.data.answers || []).filter(answer => answer.activityId === activity.id).map(answer => [String(answer.questionId), answer]));
+  const questionIds = Array.isArray(activity?.questionIds) ? activity.questionIds : [];
+  return questionIds.map(id => {
     const question = questionById(id);
-    const answer = answers.get(id) || {};
+    const answer = answers.get(String(id)) || {};
     const hasResponse = responseIsComplete(question || {}, answer.response);
     return { question, answer, hasResponse, isCorrect: hasResponse && responseIsCorrect(question, answer.response) };
   }).filter(item => item.question);
@@ -2330,15 +2423,56 @@ function renderReviews() {
 }
 
 function renderLibrary() {
-  const notes = [...state.data.notes].sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
+  const search = normalizeSearch(state.librarySearch || '');
+  const subject = state.librarySubject || '';
+  const matches = (text) => !search || normalizeSearch(text).includes(search);
+  const dateValue = value => { const parsed = Date.parse(value || ''); return Number.isFinite(parsed) ? parsed : 0; };
+  const notes = [...(state.data.notes || [])].filter(note =>
+    (!subject || note.subject === subject) && matches([note.title, note.content, note.subject, note.category].join(' '))
+  ).sort((a,b) => state.librarySort === 'oldest'
+    ? dateValue(a.updatedAt || a.createdAt) - dateValue(b.updatedAt || b.createdAt)
+    : dateValue(b.updatedAt || b.createdAt) - dateValue(a.updatedAt || a.createdAt));
+  const favorites = (state.data.questions || []).filter(question => question.favorite)
+    .filter(question => (!subject || questionSubject(question) === subject) && matches([question.id, question.statement, question.primaryTopic, questionSubject(question), questionArea(question)].join(' ')))
+    .sort((a,b) => questionSubject(a).localeCompare(questionSubject(b),'pt-BR') || String(a.id).localeCompare(String(b.id),'pt-BR'));
+  const collections = (state.data.collections || []).filter(collection => collection.type !== 'sourceExam')
+    .filter(collection => !subject || (collection.questionIds || []).some(id => questionSubject(questionById(id)) === subject))
+    .filter(collection => matches([collection.title, collection.description, ...(collection.questionIds || []).map(id => { const q=questionById(id); return [q?.id, q?.primaryTopic, questionSubject(q)].join(' '); })].join(' ')))
+    .sort((a,b) => dateValue(b.updatedAt || b.createdAt) - dateValue(a.updatedAt || a.createdAt));
+  const notesList = $('#notesList');
+  if (notesList) notesList.innerHTML = notes.map(note => `<article class="note-card library-note-card"><div class="library-item-top"><span class="library-category">${escapeHTML(note.category || 'Anotação')}</span><small>${escapeHTML(note.subject || 'Geral')}</small></div><h3>${escapeHTML(note.title || 'Anotação sem título')}</h3><p>${escapeHTML(note.content || '')}</p><div class="note-actions"><small>Atualizada ${formatDate(note.updatedAt || note.createdAt, true)}</small><span><button class="text-button" data-action="edit-note" data-id="${safeAttr(note.id)}">Editar</button><button class="text-button" data-action="delete-note" data-id="${safeAttr(note.id)}">Excluir</button></span></div></article>`).join('');
   $('#notesEmpty').classList.toggle('hidden', notes.length > 0);
-  $('#notesList').innerHTML = notes.map(note => `<article class="note-card"><h3>${escapeHTML(note.title || 'Anotação sem título')}</h3><p>${escapeHTML(note.content || '')}</p><div class="note-actions"><button class="text-button" data-action="edit-note" data-id="${safeAttr(note.id)}">Editar</button><button class="text-button" data-action="delete-note" data-id="${safeAttr(note.id)}">Excluir</button></div></article>`).join('');
-  const favorites = state.data.questions.filter(q => q.favorite);
+  $('#notesEmpty').innerHTML = search || subject ? '<span class="empty-symbol">⌕</span><b>Nenhuma anotação corresponde à busca.</b>' : '<span class="empty-symbol">✎</span><b>Nenhuma anotação ainda</b><small>Guarde resumos, fórmulas, repertórios e dúvidas aqui.</small>';
+  const favoriteList = $('#favoriteList');
+  if (favoriteList) favoriteList.innerHTML = favorites.map(question => `<div class="compact-item library-favorite-item"><span><b>${escapeHTML(question.id)} · ${escapeHTML(question.primaryTopic || questionSubject(question) || questionArea(question))}</b><small>${escapeHTML(questionSubject(question) || questionArea(question))}</small></span><button class="text-button" data-open-question="${safeAttr(question.id)}">Abrir</button></div>`).join('');
   $('#favoritesEmpty').classList.toggle('hidden', favorites.length > 0);
-  $('#favoriteList').innerHTML = favorites.slice(0,12).map(q => `<div class="compact-item"><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic || questionSubject(q) || questionArea(q))}</b><small>${escapeHTML(questionSubject(q) || questionArea(q))}</small></span><button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir</button></div>`).join('');
-  $('#collectionsEmpty').classList.toggle('hidden', state.data.collections.length > 0);
-  $('#collectionsList').innerHTML = state.data.collections.map(collection => `<button class="collection-chip" data-action="open-collection" data-id="${safeAttr(collection.id)}">▣ ${escapeHTML(collection.title)} <small>${collection.questionIds?.length || 0}</small></button>`).join('');
+  $('#favoritesEmpty').textContent = search || subject ? 'Nenhuma questão favorita corresponde à busca.' : 'Favorite questões no Banco para encontrá-las rapidamente aqui.';
+  const collectionsList = $('#collectionsList');
+  if (collectionsList) collectionsList.innerHTML = collections.map(collection => `<article class="library-collection-card"><div><b>${escapeHTML(collection.title || 'Coleção sem título')}</b><small>${escapeHTML(collection.description || 'Coleção pessoal')} · ${(collection.questionIds || []).length} questões</small></div><button class="button small secondary" data-action="open-collection" data-id="${safeAttr(collection.id)}">Abrir</button></article>`).join('');
+  $('#collectionsEmpty').classList.toggle('hidden', collections.length > 0);
+  $('#collectionsEmpty').textContent = search ? 'Nenhuma coleção corresponde à busca.' : 'Crie coleções para agrupar questões por tema, revisão ou objetivo.';
+  const subjectSelect = $('#librarySubjectFilter');
+  if (subjectSelect) {
+    const values = [...new Set([...(state.data.questions || []).map(questionSubject), ...(state.data.notes || []).map(note => note.subject)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    subjectSelect.innerHTML = '<option value="">Todas as matérias</option>' + values.map(value=>`<option value="${safeAttr(value)}">${escapeHTML(value)}</option>`).join('');
+    subjectSelect.value = values.includes(subject) ? subject : '';
+    state.librarySubject = subjectSelect.value;
+  }
+  const searchInput = $('#librarySearch');
+  if (searchInput && searchInput.value !== state.librarySearch) searchInput.value = state.librarySearch;
+  const sortSelect = $('#librarySort');
+  if (sortSelect) sortSelect.value = state.librarySort;
+  $('#libraryNotesCount').textContent = String(notes.length);
+  $('#libraryFavoritesCount').textContent = String(favorites.length);
+  $('#libraryCollectionsCount').textContent = String(collections.length);
+  $$('[data-library-tab]').forEach(button => {
+    const active = button.dataset.libraryTab === state.libraryTab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  ['notes','favorites','collections'].forEach(tab => $(`#library-${tab}-panel`)?.classList.toggle('hidden', state.libraryTab !== tab));
 }
+
 
 async function renderSettings() {
   const counts = await countAll(state.db);
@@ -2668,14 +2802,15 @@ function buildTaskFilterGroup(title,key,values) {
 }
 function openTaskBuilderForIds(packageName,allIds,source) {
   const ids=allIds.filter(id=>questionById(id)); if(!ids.length) return toast('Não há questões disponíveis nesta seleção.');
-  state.importTaskDraft={packageKey:source.packageKey||null,packageName,source,ids,selectedIds:new Set(),filters:{areas:[],subjects:[],topics:[]},manualPage:0,enemMode:false,enemAreas:[]};
+  state.importTaskDraft={packageKey:source.packageKey||null,packageName,source,ids,selectedIds:new Set(),filters:{areas:[],subjects:[],topics:[]},manualPage:0,enemMode:false,enemAreas:[],schemaV2Only:Boolean(state.activityFilters.schemaV2Only)};
   const questions=ids.map(id=>questionById(id)).filter(Boolean);
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.6</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.7</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
   <label class="check-row package-enem-toggle"><input id="packageTaskEnemToggle" type="checkbox"/><span><b>Criar como prova do ENEM</b></span></label>
+  <label class="check-row schema-filter-row"><input id="packageTaskSchemaV2Only" type="checkbox"/><span><b>Somente questões de pacotes schema 2.0.0</b><small>Pacotes importados antes da 1.10.7, sem versão registrada, não entram neste filtro.</small></span></label>
   <section class="package-enem-panel hidden" id="packageTaskEnemPanel"><div class="task-builder-section-title"><div><b>Áreas da prova</b><small>Selecione ao menos uma área disponível neste pacote.</small></div></div><div class="package-enem-area-grid" id="packageTaskEnemAreas"></div><label class="check-row"><input id="packageTaskEnemExcludeSolved" type="checkbox" checked/><span><b>Não repetir questões já resolvidas na plataforma</b></span></label><label class="check-row"><input id="packageTaskEnemTimerEnabled" type="checkbox" checked/><span><b>Usar cronômetro</b></span></label><div class="enem-time-grid"><label>1º dia · minutos<input id="packageTaskEnemDay1Minutes" type="number" min="1" max="600" value="330"/></label><label>2º dia · minutos<input id="packageTaskEnemDay2Minutes" type="number" min="1" max="600" value="300"/></label></div><div class="package-enem-availability" id="packageTaskEnemAvailability">Selecione as áreas para verificar a disponibilidade.</div></section>
   <div id="packageTaskStandardControls">
   <section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small></small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div></section>
@@ -2701,7 +2836,7 @@ function packageEnemAvailableAreas() {
 }
 function packageEnemCandidates() {
   const draft = state.importTaskDraft; if (!draft) return [];
-  const universe = draft.ids.map(id => questionById(id)).filter(Boolean);
+  const universe = filterQuestionsBySchemaV2(draft.ids.map(id => questionById(id)).filter(Boolean), draft.schemaV2Only, draft.source?.packageKeys || (draft.source?.packageKey ? [draft.source.packageKey] : null));
   const areas = (draft.enemAreas || []).filter(area => packageEnemAvailableAreas().includes(area));
   return eligibleEnemQuestions(areas, $('#packageTaskEnemExcludeSolved')?.checked !== false, universe);
 }
@@ -2715,13 +2850,15 @@ function taskBuilderCandidates() {
   const includeSolved = $('#packageTaskIncludeSolved')?.checked !== false;
   const completedIds = new Set((state.data.activities || []).filter(item=>item.status==='completed').map(item=>item.id));
   const answeredIds = new Set((state.data.answers || []).filter(answer=>completedIds.has(answer.activityId) && answer.response != null && answer.response !== '' && answer.isCorrect != null).map(answer=>String(answer.questionId)));
-  const filtered = draft.ids.map(id=>questionById(id)).filter(Boolean).filter(q=>(!areas.size||areas.has(normalizeSearch(questionArea(q))))&&(!subjects.size||subjects.has(normalizeSearch(questionSubject(q))))&&(!topics.size||topicValues(q).some(value=>topics.has(normalizeSearch(value))))&&(!difficulty||normalizeSearch(q.difficulty)===normalizeSearch(difficulty))&&(includeSolved||!answeredIds.has(String(q.id))));
+  const filtered = filterQuestionsBySchemaV2(draft.ids.map(id=>questionById(id)).filter(Boolean), draft.schemaV2Only, draft.source?.packageKeys || (draft.source?.packageKey ? [draft.source.packageKey] : null)).filter(q=>(!areas.size||areas.has(normalizeSearch(questionArea(q))))&&(!subjects.size||subjects.has(normalizeSearch(questionSubject(q))))&&(!topics.size||topicValues(q).some(value=>topics.has(normalizeSearch(value))))&&(!difficulty||normalizeSearch(q.difficulty)===normalizeSearch(difficulty))&&(includeSolved||!answeredIds.has(String(q.id))));
   return keepOnlyCompleteTextBaseGroups(filtered, draft.ids);
 }
 function renderImportTaskBuilder() {
   const draft=state.importTaskDraft; if(!draft||!$('#packageTaskMode')) return;
   const enemMode = Boolean(draft.enemMode);
   $('#packageTaskEnemToggle').checked = enemMode;
+  const schemaOnlyToggle = $('#packageTaskSchemaV2Only');
+  if (schemaOnlyToggle) schemaOnlyToggle.checked = Boolean(draft.schemaV2Only);
   $('#packageTaskEnemPanel').classList.toggle('hidden', !enemMode);
   $('#packageTaskStandardControls').classList.toggle('hidden', enemMode);
   const resolveButton = $('#modalFooter button[data-action="resolve-import-task"]');
@@ -2822,7 +2959,7 @@ async function saveImportTask(resolveNow=false) {
     const sourceName = String($('#packageTaskTitle')?.value || draft.packageName || 'Pacote importado').trim().slice(0, 100);
     const excludeSolved = $('#packageTaskEnemExcludeSolved')?.checked !== false;
     const created = await createEnemExamTasks({
-      questionUniverse: universe, areas, excludeSolved, source, sourceName,
+      questionUniverse: universe, areas, excludeSolved, source, sourceName, schemaV2Only: draft.schemaV2Only, sourcePackageKeys: source.packageKeys || (source.packageKey ? [source.packageKey] : null),
       timerEnabled: $('#packageTaskEnemTimerEnabled')?.checked !== false,
       day1Minutes: $('#packageTaskEnemDay1Minutes')?.value || 330,
       day2Minutes: $('#packageTaskEnemDay2Minutes')?.value || 300
@@ -2835,6 +2972,7 @@ async function saveImportTask(resolveNow=false) {
   const source=state.importTaskDraft.source || {type:'package',packageKey:state.importTaskDraft.packageKey};
   const strategy=$('#packageTaskMode')?.value==='random' ? ($('#packageTaskStrategy')?.value||'random') : ($('#packageTaskMode')?.value||'all');
   const config=activityConfigFromControls('package',strategy);
+  config.filters = { ...(config.filters || {}), schemaV2Only: Boolean(state.importTaskDraft.schemaV2Only) };
   state.importTaskDraft=null; closeModal();
   if(resolveNow) return createActivityFromIds(ids,title,{...config,strategy:`package-${strategy}`},source);
   await createPendingTaskFromIds(ids,title,source,{...config,strategy:`package-${strategy}`});
@@ -2843,7 +2981,7 @@ function renderPendingTasks() {
   const pending = state.data.activities.filter(item => item.status === 'pending').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const section = $('#pendingTaskSection');
   if (!section) return;
-  section.classList.toggle('hidden', pending.length === 0 || state.currentActivity?.status === 'running');
+  section.classList.toggle('hidden', pending.length === 0);
   $('#pendingTaskCount').textContent = String(pending.length);
   $('#pendingTaskEmpty').classList.toggle('hidden', pending.length > 0);
   $('#pendingTaskList').innerHTML = pending.map(task => {
@@ -2851,13 +2989,18 @@ function renderPendingTasks() {
       ? `Origem: prova ENEM · ${task.source.day}º dia${(task.source.areas || []).length ? ` · ${(task.source.areas || []).join(' + ')}` : ''}`
       : task.source?.type === 'package' ? 'Origem: pacote importado'
       : task.source?.type === 'packages' ? 'Origem: seleção de pacotes'
+      : task.source?.type === 'collection' ? 'Origem: coleção da Biblioteca'
+      : task.source?.type === 'favorites' ? 'Origem: questões favoritas'
       : 'Origem: recomendações de estudo';
-    return `<article class="pending-task-item"><div><div class="activity-title-line"><b>${escapeHTML(task.title || 'Tarefa sem título')}</b><button class="icon-action activity-rename-button" data-action="edit-activity-title" data-id="${safeAttr(task.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><small>${task.questionIds.length} questões · Criada em ${formatDate(task.createdAt, true)}</small><small>${escapeHTML(sourceLabel)}</small></div><div class="inline-actions"><button class="button small primary" data-action="start-pending-task" data-id="${safeAttr(task.id)}">Resolver</button><button class="button small secondary" data-action="delete-pending-task" data-id="${safeAttr(task.id)}">Excluir</button></div></article>`;
+    return `<article class="pending-task-item"><div><div class="activity-title-line"><b>${escapeHTML(task.title || 'Tarefa sem título')}</b><button class="icon-action activity-rename-button" data-action="edit-activity-title" data-id="${safeAttr(task.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><small>${(Array.isArray(task.questionIds) ? task.questionIds.length : 0)} questões · Criada em ${formatDate(task.createdAt, true)}</small><small>${escapeHTML(sourceLabel)}</small></div><div class="inline-actions"><button class="button small primary" data-action="start-pending-task" data-id="${safeAttr(task.id)}">Resolver</button><button class="button small secondary" data-action="delete-pending-task" data-id="${safeAttr(task.id)}">Excluir</button></div></article>`;
   }).join('');
 }
 async function createPendingTaskFromIds(ids,title,source={type:'manual'}, config=null) {
-  const validIds=orderQuestionIdsWithTextBaseGroups(ids, state.data.questions); if(!validIds.length) return toast('Nenhuma questão disponível para criar a tarefa.');
-  const task={id:makeId('activity'),title:String(title||'Tarefa').trim().slice(0,100)||'Tarefa',questionIds:validIds,status:'pending',createdAt:nowISO(),source,config:normalizeActivityConfig(config || activityConfigFromBuilder('saved-task')),schemaVersion:1};
+  const filteredIds = applyActivitySchemaFilter(ids, config);
+  const validIds=orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if(!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0 para esta tarefa.' : 'Nenhuma questão disponível para criar a tarefa.');
+  let taskId = makeId('activity');
+  while (await getOne(state.db, 'activities', taskId)) taskId = makeId('activity');
+  const task={id:taskId,title:String(title||'Tarefa').trim().slice(0,100)||'Tarefa',questionIds:validIds,status:'pending',createdAt:nowISO(),source,config:normalizeActivityConfig(config || activityConfigFromBuilder('saved-task')),schemaVersion:1};
   await putRecord(state.db,'activities',task); await refreshData(); pageNavigate('activity'); toast(`Tarefa adicionada com ${validIds.length} questões.`);
 }
 async function startPendingTask(id) {
@@ -3049,7 +3192,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.10.6', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.10.7', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3259,7 +3402,7 @@ async function commitImport() {
     incomingToFinalId.set(incoming.id, existing.id);
   }
   const packageQuestionIds = [...new Set(newQuestionIds)];
-  const importRecord = { id: makeId('import'), packageId: draft.packageId, packageName: draft.packageName, fileName: draft.fileName, imageFileName: draft.imageFileName, operation: draft.mode === 'solve' ? 'Importar e resolver' : (replacedCount ? 'Importação com substituições' : 'Importação de questões'), importedCount: questionsToWrite.length, addedCount, enrichedCount, replacedCount, keptCount, packageQuestionCount: packageQuestionIds.length, questionIds: packageQuestionIds, status: 'Concluída', createdAt: nowISO(), updatedAt: nowISO() };
+  const importRecord = { id: makeId('import'), packageId: draft.packageId, packageSchemaVersion: String(draft.schemaVersion || ''), packageName: draft.packageName, fileName: draft.fileName, imageFileName: draft.imageFileName, operation: draft.mode === 'solve' ? 'Importar e resolver' : (replacedCount ? 'Importação com substituições' : 'Importação de questões'), importedCount: questionsToWrite.length, addedCount, enrichedCount, replacedCount, keptCount, packageQuestionCount: packageQuestionIds.length, questionIds: packageQuestionIds, status: 'Concluída', createdAt: nowISO(), updatedAt: nowISO() };
   const usedAssetIds = new Set(draft.questions.flatMap(q => (q.images || []).map(image => image.assetId)));
   const usedAssets = draft.assets.filter(asset => usedAssetIds.has(asset.id));
   const usedAssetIdsForBlobs = new Set(usedAssets.map(asset => asset.id));
@@ -3307,6 +3450,7 @@ async function commitImport() {
 }
 
 async function createActivityFromIds(ids, title, config = null, source = null) {
+  const filteredIds = applyActivitySchemaFilter(ids, config);
   const storedActivities = await getAll(state.db, 'activities');
   state.data.activities = storedActivities;
   const running = storedActivities.filter(item => item.status === 'running').sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
@@ -3317,7 +3461,7 @@ async function createActivityFromIds(ids, title, config = null, source = null) {
     toast('Há uma atividade em andamento. Retome-a antes de iniciar outra.');
     return;
   }
-  const validIds = orderQuestionIdsWithTextBaseGroups(ids, state.data.questions); if (!validIds.length) return;
+  const validIds = orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if (!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0 para esta atividade.' : 'Nenhuma questão disponível para criar a atividade.');
   const stamp=nowISO();
   const activity = { id: makeId('activity'), title: String(title||'Atividade').trim().slice(0,100)||'Atividade', questionIds: validIds, status: 'running', createdAt: stamp, startedAt: stamp, activeSince: stamp, elapsedSecs: 0, config: normalizeActivityConfig(config || activityConfigFromBuilder('import')), ...(source?{source}:{}), schemaVersion: 1 };
   await putRecord(state.db, 'activities', activity); state.currentActivity = activity; state.activityAnswers = new Map(); state.activityStart = Date.now(); await refreshData(); pageNavigate('activity');
@@ -3354,12 +3498,12 @@ async function saveActivityTitle(id) {
 }
 
 function openNoteEditor(note = null) {
-  openModal(note ? 'Editar anotação' : 'Nova anotação', `<form id="noteForm" class="modal-form"><label>Título<input name="title" value="${safeAttr(note?.title || '')}" required placeholder="Nome da anotação"></label><label>Matéria (opcional)<select name="subject"><option value="">Sem matéria específica</option>${Object.values(SUBJECTS).flat().map(subject=>`<option ${note?.subject===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Conteúdo<textarea name="content" required placeholder="">${escapeHTML(note?.content || '')}</textarea></label></form>`, `<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="save-note" data-id="${safeAttr(note?.id || '')}">Salvar anotação</button>`);
+  openModal(note ? 'Editar anotação' : 'Nova anotação', `<form id="noteForm" class="modal-form"><label>Título<input name="title" value="${safeAttr(note?.title || '')}" required placeholder="Nome da anotação"></label><label>Matéria (opcional)<select name="subject"><option value="">Sem matéria específica</option>${Object.values(SUBJECTS).flat().map(subject=>`<option ${note?.subject===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Tipo de material<select name="category">${['Resumo','Fórmula','Repertório','Dúvida','Outro'].map(category=>`<option ${note?.category===category?'selected':''}>${category}</option>`).join('')}</select></label><label>Conteúdo<textarea name="content" required placeholder="">${escapeHTML(note?.content || '')}</textarea></label></form>`, `<button class="button secondary" data-action="close-modal">Cancelar</button><button class="button primary" data-action="save-note" data-id="${safeAttr(note?.id || '')}">Salvar anotação</button>`);
 }
 async function saveNote(id = '') {
   const form = $('#noteForm'); if (!form) return;
   const fd = new FormData(form); const existing = id ? state.data.notes.find(item=>item.id===id) : null;
-  const record = { id: existing?.id || makeId('note'), title: String(fd.get('title')||'').trim(), subject: String(fd.get('subject')||''), content: String(fd.get('content')||'').trim(), createdAt: existing?.createdAt || nowISO(), updatedAt: nowISO() };
+  const record = { id: existing?.id || makeId('note'), title: String(fd.get('title')||'').trim(), subject: String(fd.get('subject')||''), category: String(fd.get('category')||'Outro'), content: String(fd.get('content')||'').trim(), createdAt: existing?.createdAt || nowISO(), updatedAt: nowISO() };
   if (!record.title || !record.content) return toast('Preencha o título e o conteúdo da anotação.');
   await putRecord(state.db, 'notes', record); closeModal(); await refreshData(); toast('Anotação salva.');
 }
@@ -3377,7 +3521,8 @@ function openCollection(id) {
   const orderedIds = collection.type === 'sourceExam' && Array.isArray(collection.originalOrder) && collection.originalOrder.length ? collection.originalOrder : (collection.questionIds || []);
   const items = orderedIds.map(questionId=>questionById(questionId)).filter(Boolean);
   const solveAction = collection.type === 'sourceExam' && items.length ? `<button class="button primary" data-action="solve-collection" data-id="${safeAttr(id)}">Resolver prova na ordem original ↗</button>` : '';
-  openModal(collection.title, `${collection.description ? `<p class="lead">${escapeHTML(collection.description)}</p>` : ''}<div class="compact-list">${items.map(q=>`<div class="compact-item"><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic)}</b><small>${escapeHTML(questionSubject(q) || questionArea(q))}</small></span><button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir</button></div>`).join('') || '<div class="empty-inline">Esta coleção ainda não possui questões.</div>'}</div>${solveAction}<button class="button secondary" data-action="add-to-collection" data-id="${safeAttr(id)}">Adicionar questões do banco</button>`, `<button class="button secondary" data-action="close-modal">Fechar</button>`);
+  const taskAction = items.length ? `<button class="button secondary" data-action="create-task-from-collection" data-id="${safeAttr(id)}">Criar atividade com esta coleção</button>` : '';
+  openModal(collection.title, `${collection.description ? `<p class="lead">${escapeHTML(collection.description)}</p>` : ''}<div class="compact-list">${items.map(q=>`<div class="compact-item"><span><b>${escapeHTML(q.id)} · ${escapeHTML(q.primaryTopic)}</b><small>${escapeHTML(questionSubject(q) || questionArea(q))}</small></span><button class="text-button" data-open-question="${safeAttr(q.id)}">Abrir</button></div>`).join('') || '<div class="empty-inline">Esta coleção ainda não possui questões.</div>'}</div>${solveAction}${taskAction}<button class="button secondary" data-action="add-to-collection" data-id="${safeAttr(id)}">Adicionar questões do banco</button>`, `<button class="button secondary" data-action="close-modal">Fechar</button>`);
 }
 function openAddToCollection(id) {
   const collection = state.data.collections.find(item=>item.id===id); if (!collection) return;
@@ -3682,7 +3827,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  if (await getSetting(state.db, 'appVersion', '') !== '1.10.6') await setSetting(state.db, 'appVersion', '1.10.6');
+  if (await getSetting(state.db, 'appVersion', '') !== '1.10.7') await setSetting(state.db, 'appVersion', '1.10.7');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -3960,6 +4105,8 @@ document.addEventListener('click', async event => {
     return;
   }
   if (event.target.closest('#toggleActivityTopicPicker')) { state.activityTopicPickerOpen = !state.activityTopicPickerOpen; renderActivityBuilder(); return; }
+  const libraryTabButton = event.target.closest('[data-library-tab]');
+  if (libraryTabButton) { state.libraryTab = libraryTabButton.dataset.libraryTab; renderLibrary(); return; }
   const saveTopicButton = event.target.closest('[data-save-activity-topic]');
   if (saveTopicButton) { saveCustomActivityTopic(saveTopicButton.dataset.saveActivityTopic).catch(error => { console.error(error); toast('Não foi possível salvar o assunto.'); }); return; }
   const subjectChip = event.target.closest('[data-activity-subject]');
@@ -3993,7 +4140,7 @@ document.addEventListener('click', async event => {
   if (jump) {
     const ids = state.currentActivity?.questionIds || [];
     const targetIndex = ids.indexOf(jump.dataset.jump);
-    if (state.currentActivity?.config.navigationMode === 'sequential' && targetIndex > 0) {
+    if (state.currentActivity?.status === 'running' && state.currentActivity?.config.navigationMode === 'sequential' && targetIndex > 0) {
       const previous = ids.slice(0,targetIndex).find(id=>!answerCount(id));
       if (previous) return toast('Responda às questões anteriores para seguir a navegação sequencial.');
     }
@@ -4082,6 +4229,7 @@ document.addEventListener('click', async event => {
     else if (action === 'create-task-from-package') openImportTaskBuilder(actionButton.dataset.packageKey);
     else if (action === 'create-combined-package-task') openCombinedPackageTaskBuilder();
     else if (action === 'print-performance') window.print();
+    else if (action === 'refresh-performance') { await refreshPerformanceSnapshot(); toast('Análise de desempenho atualizada.'); }
     else if (action === 'edit-activity-title') openActivityRenameModal(actionButton.dataset.id);
     else if (action === 'save-activity-title') await saveActivityTitle(actionButton.dataset.id);
     else if (action === 'toggle-performance-recommendations') {
@@ -4091,6 +4239,7 @@ document.addEventListener('click', async event => {
       renderPerformance();
     }
     else if (action === 'clear-performance-filters') { state.performancePeriod='all'; state.performanceArea=''; state.performanceSubject=''; state.performanceTopic=''; renderPerformance(); }
+    else if (action === 'clear-library-filters') { state.librarySearch=''; state.librarySubject=''; state.librarySort='recent'; if ($('#librarySearch')) $('#librarySearch').value=''; if ($('#librarySubjectFilter')) $('#librarySubjectFilter').value=''; if ($('#librarySort')) $('#librarySort').value='recent'; renderLibrary(); }
     else if (action === 'package-details') openPackageDetails(actionButton.dataset.packageKey);
     else if (action === 'delete-import-package-from-record') await deleteImportPackageFromRecord(actionButton.dataset.id);
     else if (action === 'delete-package') await deleteImportPackage(actionButton.dataset.packageKey);
@@ -4129,6 +4278,7 @@ document.addEventListener('click', async event => {
     else if (action === 'new-activity') newActivityFromBuilder();
     else if (action === 'review-now') await createActivityFromIds([actionButton.dataset.id], 'Revisão de questão');
     else if (action === 'complete-review') { const review = state.data.reviews.find(r=>r.id===actionButton.dataset.id); if (review) { await putRecord(state.db,'reviews',{...review,status:'completed',completedAt:nowISO(),updatedAt:nowISO()}); await refreshData(); toast('Revisão concluída.'); } }
+    else if (action === 'create-task-from-favorites') { const ids=(state.data.questions || []).filter(question=>question.favorite).map(question=>question.id); await createPendingTaskFromIds(ids, 'Questões favoritas', {type:'favorites'}); }
     else if (action === 'new-note') openNoteEditor();
     else if (action === 'edit-note') openNoteEditor(state.data.notes.find(note=>note.id===actionButton.dataset.id));
     else if (action === 'save-note') await saveNote(actionButton.dataset.id);
@@ -4136,6 +4286,7 @@ document.addEventListener('click', async event => {
     else if (action === 'new-collection') openCollectionEditor();
     else if (action === 'save-collection') await saveCollection();
     else if (action === 'open-collection') openCollection(actionButton.dataset.id);
+    else if (action === 'create-task-from-collection') { const collection=state.data.collections.find(item=>item.id===actionButton.dataset.id); if (!collection) return toast('Esta coleção não está mais disponível.'); const ids=collection.questionIds || []; closeModal(); await createPendingTaskFromIds(ids, `Coleção · ${collection.title || 'Estudo'}`, {type:'collection', collectionId:collection.id}); }
     else if (action === 'solve-collection') { const collection = state.data.collections.find(item=>item.id===actionButton.dataset.id); const ids = collection?.originalOrder?.length ? collection.originalOrder : (collection?.questionIds || []); closeModal(); await createActivityFromIds(ids, collection?.title || 'Prova importada'); }
     else if (action === 'add-to-collection') openAddToCollection(actionButton.dataset.id);
     else if (action === 'save-collection-questions') await saveCollectionQuestions(actionButton.dataset.id);
@@ -4317,6 +4468,7 @@ document.addEventListener('change', async event => {
     return;
   }
   if (target.id === 'packageTaskEnemToggle' && state.importTaskDraft) { state.importTaskDraft.enemMode = target.checked; renderImportTaskBuilder(); return; }
+  if (target.id === 'packageTaskSchemaV2Only' && state.importTaskDraft) { state.importTaskDraft.schemaV2Only = target.checked; state.importTaskDraft.selectedIds.clear(); state.importTaskDraft.manualPage = 0; renderImportTaskBuilder(); return; }
   if ((target.id === 'packageTaskEnemExcludeSolved' || target.id === 'packageTaskEnemTimerEnabled') && state.importTaskDraft) { renderImportTaskBuilder(); return; }
   if (target.id==='packageTaskMode' || target.id==='packageTaskDifficulty' || target.id==='packageTaskQuantity' || target.id==='packageTaskStrategy' || target.id==='packageTaskIncludeSolved' || target.id==='packageTimerEnabled') { if(state.importTaskDraft) { state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); } return; }
   if (target.id==='packageStatusFilter' || target.id==='packageSort') { renderPackageHistory(); return; }
@@ -4344,6 +4496,9 @@ document.addEventListener('change', async event => {
   if (target.id === 'restoreFile' && target.files?.[0]) { await beginRestore(target.files[0]); target.value = ''; return; }
   if (target.id === 'filterArea') { state.bankPage=1; fillSubjectSelect($('#filterSubject'), target.value); renderBank(); }
   if (target.id === 'filterSubject' || target.id === 'filterDifficulty' || target.id === 'filterType' || target.id === 'onlyFavorites') { state.bankPage=1; renderBank(); }
+  if (target.id === 'activitySchemaV2Only') { state.activityFilters.schemaV2Only = target.checked; renderActivityBuilder(); return; }
+  if (target.id === 'librarySubjectFilter') { state.librarySubject = target.value; renderLibrary(); return; }
+  if (target.id === 'librarySort') { state.librarySort = target.value; renderLibrary(); return; }
   if (target.id === 'activityDifficulty' || target.id === 'includeSolved' || target.id === 'enemModeToggle' || target.id === 'enemExcludeSolved' || target.id === 'enemTimerEnabled') renderActivityBuilder();
   if (target.id === 'timerEnabled') renderActivityBuilder();
   if (target.id === 'correctionMode') {
@@ -4355,6 +4510,7 @@ document.addEventListener('change', async event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.id === 'librarySearch') { state.librarySearch = event.target.value; clearTimeout(librarySearchTimer); librarySearchTimer = setTimeout(() => { if (state.page === 'library') renderLibrary(); }, 120); }
   if(event.target.id==='packageSearch') { clearTimeout(bankSearchTimer); bankSearchTimer=setTimeout(()=>{if(state.page==='bank')renderPackageHistory();},110); }
   if(event.target.id==='packageTaskTitle' && state.importTaskDraft) return;
   if(['packageTaskQuantity','packageCorrectionInterval','packageTimerMinutes','packageTaskEnemDay1Minutes','packageTaskEnemDay2Minutes'].includes(event.target.id) && state.importTaskDraft) renderImportTaskBuilder();
@@ -4448,7 +4604,7 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    if (await getSetting(state.db, 'appVersion', '') !== '1.10.6') await setSetting(state.db, 'appVersion', '1.10.6');
+    if (await getSetting(state.db, 'appVersion', '') !== '1.10.7') await setSetting(state.db, 'appVersion', '1.10.7');
     await refreshData(false);
     // Load a previously running activity before renderAll(). renderAll() can
     // auto-resume one itself; doing both here used to query the same answers
@@ -4461,7 +4617,7 @@ async function initialize() {
     renderAll();
     scheduleLegacyPackageCleanup();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.10.6',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.10.7',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
