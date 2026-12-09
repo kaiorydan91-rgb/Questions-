@@ -1,6 +1,6 @@
-# Formato de importação do Grafia Questions — schema 2.0.0
+# Formato de importação do Grafia Questions — schema 3.0.0
 
-O Grafia Questions aceita pacotes `2.0.0` e continua lendo pacotes legados `1.0.0`. O schema 2.0.0 foi criado para representar uma questão como uma composição ordenada de elementos, sem obrigar que o enunciado seja um único parágrafo ou que as alternativas sejam apenas texto.
+O Grafia Questions aceita pacotes `3.0.0`, `2.0.0` e continua lendo pacotes legados `1.0.0`. O schema 3.0.0 evolui para representar uma questão como uma composição ordenada de elementos, sem obrigar que o enunciado seja um único parágrafo ou que as alternativas sejam apenas texto.
 
 ## Arquivos do pacote
 
@@ -13,7 +13,7 @@ Imagens não devem ser incorporadas em base64 no JSON. Use caminhos relativos ú
 
 ```json
 {
-  "schemaVersion": "2.0.0",
+  "schemaVersion": "3.0.0",
   "packageId": "identificador-estavel-unico",
   "packageName": "Nome do pacote",
   "generatedAt": "2026-11-22T12:00:00.000Z",
@@ -27,7 +27,7 @@ Imagens não devem ser incorporadas em base64 no JSON. Use caminhos relativos ú
 
 ## Conceito central: sequência de blocos
 
-No schema 2.0.0, `content` é uma lista ordenada de blocos. A ordem da lista é a ordem em que o aluno deve ler os elementos. Os blocos não criam cartões visuais separados: o Grafia os apresenta em uma composição contínua, respeitando a estrutura interna de cada um.
+Nos schemas 2.0.0 e 3.0.0, `content` é uma lista ordenada de blocos. A ordem da lista é a ordem em que o aluno deve ler os elementos. Os blocos não criam cartões visuais separados: o Grafia os apresenta em uma composição contínua, respeitando a estrutura interna de cada um.
 
 Cada bloco aceita `id` e `type`, além dos campos específicos do tipo. Campos adicionais são preservados no registro, mas tipos desconhecidos são sinalizados para revisão e recebem uma apresentação de fallback; não serão interpretados como HTML.
 
@@ -41,11 +41,11 @@ Cada bloco aceita `id` e `type`, além dos campos específicos do tipo. Campos a
 | `poem` | `stanzas` | Poema com estrofes e versos preservados |
 | `list` | `ordered`, `listType`, `items` | Lista ordenada ou não ordenada; itens podem ter `children` |
 | `formula` | `latex`, `mathml`, `label` | Expressão matemática; MathML é preferível para renderização fiel e LaTeX é preservado como origem/fallback |
-| `chemistry` | `formula`, `mathml`, `label` | Fórmula química, índices e cargas; MathML pode ser usado para estruturas mais complexas |
+| `chemistry` | `formula`, `mathml`, `label`, `spec` | Fórmula textual/MathML ou estrutura molecular vetorial no schema 3.0.0 |
 | `table` | `title`, `headers`, `rows`, `caption` | Tabela com células e suporte a `colSpan`/`rowSpan` |
 | `image` | `assetId`, `alt`, `caption` | Imagem referenciada em `images[]` |
-| `diagram` | `assetId`, `alt`, `caption` | Diagrama preservado como imagem |
-| `chart` | `assetId`, `alt`, `caption` | Gráfico preservado como imagem para manter a fidelidade visual |
+| `diagram` | `assetId`, `alt`, `caption`, `spec` | Imagem legada ou diagrama vetorial de nós e conexões no schema 3.0.0 |
+| `chart` | `assetId`, `alt`, `caption`, `spec` | Imagem legada ou gráfico estatístico vetorial no schema 3.0.0 |
 | `divider` | — | Separador visual discreto |
 | `code` | `text` | Trecho monoespaçado ou código impresso no material |
 | `callout` | `text` | Observação ou destaque lateral |
@@ -158,9 +158,9 @@ O renderizador LaTeX incluído é deliberadamente de compatibilidade e cobre not
 }
 ```
 
-## Imagens, mapas, gráficos e diagramas
+## Imagens e figuras legadas do schema 2.0.0
 
-Os blocos `image`, `diagram` e `chart` apontam para um recurso cadastrado em `images[]` pelo mesmo `assetId`. A imagem deve estar no ZIP, no caminho indicado em `images[].file`.
+No schema 2.0.0, os blocos `image`, `diagram` e `chart` podem apontar para um recurso cadastrado em `images[]` pelo mesmo `assetId`. A imagem deve estar no ZIP, no caminho indicado em `images[].file`. No schema 3.0.0, gráficos e diagramas reconstruíveis devem preferencialmente usar `spec` vetorial; `image` continua disponível para fotografias, charges e outras fontes visuais originais.
 
 ```json
 {
@@ -296,7 +296,7 @@ Questões discursivas continuam fora do escopo do banco objetivo atual. Não as 
 
 ## Compatibilidade com schema 1.0.0
 
-O importador continua aceitando o formato anterior com `statement`, `alternatives` textuais e arrays posicionais `images`, `tables` e `equations`. Questões antigas não precisam ser reimportadas para continuarem funcionando. Ao exportar um pacote do banco, o Grafia gera `schemaVersion: "2.0.0"` e mantém os campos legados necessários, acrescentando `content`, `command` e `alternativeContent` quando existirem.
+O importador continua aceitando o formato anterior com `statement`, `alternatives` textuais e arrays posicionais `images`, `tables` e `equations`. Questões antigas não precisam ser reimportadas para continuarem funcionando. Ao exportar um pacote do banco, o Grafia gera `schemaVersion: "3.0.0"` e mantém os campos legados necessários, acrescentando `content`, `command` e `alternativeContent` quando existirem.
 
 ## Integridade e limites
 
@@ -305,9 +305,153 @@ O importador continua aceitando o formato anterior com `statement`, `alternative
 - Blocos de imagem precisam apontar para `images[]`.
 - Links externos aceitam apenas HTTP e HTTPS.
 - Tipos de bloco não reconhecidos são sinalizados para revisão e não são executados como HTML.
+- Blocos aninhados aceitam até 24 níveis; uma questão pode conter até 2.000 blocos estruturados, com até 500 por lista.
+- Figuras vetoriais têm limites para evitar arquivos que travem o navegador: gráficos e curvas aceitam até 12 séries e 5.000 pontos; funções polinomiais aceitam até 12 coeficientes.
+- Geometria aceita até 200 formas, 5.000 vértices totais e 200 rótulos; diagramas aceitam até 200 nós e 500 conexões; estruturas químicas aceitam até 200 átomos e 500 ligações.
+- Tabelas aceitam até 300 linhas, 5 linhas de cabeçalho e 30 colunas.
 - Questões incompletas podem ser corrigidas ou removidas antes da importação.
 - O pacote pode ser distribuído em um único ZIP contendo um único JSON de pacote e os arquivos de imagem referenciados. O JSON pode ficar na raiz ou dentro de uma pasta; os caminhos relativos das imagens são preservados. Para compatibilidade, o importador também lê arquivos antigos com JSON e ZIP de imagens separados, além de pacotes únicos que contenham o ZIP de imagens aninhado. ZIP64 e ZIPs criptografados não são aceitos nesta versão.
 
 ## Limite desta atualização
 
-O schema 2.0.0 e seu renderizador permitem representar blocos explicitamente. O reconhecimento automático de PDFs, OCR, interpretação de layout e reconstrução por IA ainda não estão implementados dentro do site. Para importar um PDF com alta fidelidade, o processo de digitalização externo deve produzir o JSON 2.0.0 e os arquivos de imagem, reunidos em um único ZIP para importação no Grafia.
+O schema 3.0.0 e seu renderizador permitem representar blocos estruturados e figuras vetoriais nativas. O reconhecimento automático de PDFs, OCR, interpretação de layout e reconstrução por IA ainda não estão implementados dentro do site. Para importar um PDF com alta fidelidade, o processo de digitalização externo deve produzir o JSON 3.0.0 e os arquivos de imagem, reunidos em um único ZIP para importação no Grafia. O formato 2.0.0 continua aceito para pacotes legados sem figuras vetoriais nativas.
+
+
+## Schema 3.0.0 — figuras vetoriais nativas
+
+O schema 3.0.0 mantém a composição ordenada do 2.0.0 e acrescenta figuras declarativas desenhadas pelo próprio Grafia. Os blocos podem aparecer no `content` (enunciado), `command.content`, `alternativeContent.A` (alternativas), resoluções e comentários. Não é necessário criar PNG/SVG para gráficos e esquemas que possam ser descritos por dados.
+
+### Blocos gráficos
+
+| `type` | Campos | Uso |
+|---|---|---|
+| `chart` | `spec.chartType`, `spec.data` ou `spec.series`, `spec.title` | Gráficos de barras agrupadas, linhas, área, dispersão e setores; pode ter mais de uma série |
+| `plot` | `spec.xAxis`, `spec.yAxis`, `spec.series[].points` ou `coefficients` | Plano cartesiano quadriculado, múltiplas curvas, funções polinomiais e dados experimentais |
+| `geometry` | `spec.shapes`, `spec.labels` | Polígonos, círculos, elipses, retângulos, segmentos e marcações geométricas |
+| `diagram` | `spec.nodes`, `spec.edges` | Fluxogramas e diagramas com nós, conexões, setas e rótulos |
+| `chemistry` | `spec.atoms`, `spec.bonds` | Estruturas moleculares 2D com átomos, cargas e ligações simples, duplas ou triplas |
+
+As coordenadas das figuras usam uma área vetorial de referência 640 × 360. O SVG final é produzido pelo aplicativo; pacotes não podem fornecer JavaScript nem SVG arbitrário para execução. Os campos são declarativos: os dados descrevem o que desenhar e o Grafia monta a figura. Valores não reconhecidos ou escalas inconsistentes são sinalizados na revisão de importação.
+
+#### Gráficos estatísticos com mais de uma série
+
+O formato simples `spec.data` continua aceito. Para comparar grupos, use `spec.series`, em que cada série contém seu nome e os seus próprios dados. Os valores podem ser positivos, negativos ou zero. Os gráficos circulares aceitam uma única série.
+
+```json
+{
+  "type": "chart",
+  "spec": {
+    "chartType": "bar",
+    "title": "Comparação entre períodos",
+    "yAxis": { "min": 0, "max": 30, "label": "Quantidade" },
+    "series": [
+      { "name": "2025", "data": [
+        { "label": "Janeiro", "value": 12 },
+        { "label": "Fevereiro", "value": 18 }
+      ]},
+      { "name": "2026", "data": [
+        { "label": "Janeiro", "value": 20 },
+        { "label": "Fevereiro", "value": 24 }
+      ]}
+    ]
+  }
+}
+```
+
+Tipos disponíveis: `bar`/`column`, `line`, `area`, `scatter`, `pie`, `doughnut` e `donut`. Para `scatter`, cada registro precisa de `x` e `y`. `showValues` e `showPoints` podem controlar rótulos e pontos; `xAxisLabel` e `yAxisLabel` nomeiam os eixos.
+
+#### Curvas de funções no plano cartesiano
+
+Além de listas de pontos, uma série pode ser criada a partir de um polinômio. `coefficients` usa a ordem decrescente dos expoentes: `[a, b, c]` representa `a·x² + b·x + c`. A amostragem é calculada no próprio Grafia, sem executar código recebido no pacote. O domínio pode ser definido em `domain` ou em `function.domain`; quando omitido, usa os limites do eixo x.
+
+```json
+{
+  "type": "plot",
+  "spec": {
+    "title": "Funções quadráticas",
+    "xAxis": { "label": "x", "min": -5, "max": 5 },
+    "yAxis": { "label": "f(x)", "min": -2, "max": 12 },
+    "grid": true,
+    "series": [
+      { "name": "f(x) = x² - 4", "coefficients": [1, 0, -4], "samples": 120 },
+      { "name": "g(x) = -x² + 8", "function": { "type": "polynomial", "coefficients": [-1, 0, 8], "domain": [-4, 4] }}
+    ]
+  }
+}
+```
+
+Séries experimentais continuam usando `points: [[x, y], ...]`. `showPoints` marca os pontos discretos. Não inclua expressões JavaScript ou funções executáveis.
+
+### Exemplo: gráfico de barras em uma alternativa
+
+```json
+{
+  "alternativeContent": {
+    "B": [
+      { "type": "paragraph", "text": "A representação correta é:" },
+      {
+        "type": "chart",
+        "id": "grafico-alternativa-b",
+        "spec": {
+          "chartType": "bar",
+          "title": "Consumo por período",
+          "data": [
+            { "label": "Manhã", "value": 12 },
+            { "label": "Tarde", "value": 18 },
+            { "label": "Noite", "value": 9 }
+          ]
+        }
+      }
+    ]
+  }
+}
+```
+
+### Exemplo: curvas no plano cartesiano
+
+```json
+{
+  "type": "plot",
+  "id": "curvas-comparadas",
+  "spec": {
+    "title": "Relação entre duas grandezas",
+    "xAxis": { "label": "Tempo", "unit": "s", "min": 0, "max": 10 },
+    "yAxis": { "label": "Posição", "unit": "m", "min": 0, "max": 100 },
+    "grid": true,
+    "showPoints": true,
+    "series": [
+      { "name": "Experimento A", "points": [[0,0],[2,15],[4,35],[6,60],[8,78],[10,90]] },
+      { "name": "Experimento B", "points": [[0,0],[2,20],[4,40],[6,55],[8,68],[10,80]] }
+    ]
+  }
+}
+```
+
+### Exemplo: estrutura química 2D
+
+```json
+{
+  "type": "chemistry",
+  "id": "estrutura-quimica",
+  "spec": {
+    "title": "Estrutura molecular",
+    "atoms": [
+      { "id": "C1", "element": "C", "x": 230, "y": 180 },
+      { "id": "C2", "element": "C", "x": 320, "y": 180 },
+      { "id": "O1", "element": "O", "x": 410, "y": 180 }
+    ],
+    "bonds": [
+      { "from": "C1", "to": "C2", "order": 1 },
+      { "from": "C2", "to": "O1", "order": 2 }
+    ]
+  }
+}
+```
+
+### Figuras dentro das alternativas
+
+`alternativeContent` é um objeto cujas chaves são as letras das alternativas e cujos valores são listas de blocos. Os mesmos tipos de bloco aceitos no enunciado podem ser usados nas alternativas. A imagem anexada a uma alternativa permanece disponível apenas para fotografias, charges, pinturas, mapas/imagens originais e figuras cuja reprodução vetorial não preserve a informação. Gráficos, tabelas, esquemas e estruturas químicas devem preferencialmente usar blocos nativos.
+
+### Compatibilidade
+
+O importador aceita `1.0.0`, `2.0.0` e `3.0.0`. O Grafia exporta novos pacotes como `3.0.0`. Questões antigas permanecem armazenadas e renderizáveis; não é necessário reimportá-las. O filtro de pacotes estruturados considera as versões `2.0.0` e `3.0.0`.

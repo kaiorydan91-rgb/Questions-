@@ -1,8 +1,36 @@
-# Grafia Questions — versão 1.10.8
+# Grafia Questions — versão 1.13.0
+
+## Atualização 1.13.0 — auditoria de regressões, validação de figuras e cache offline
+
+- Corrigida a duplicidade de renderizadores químicos: a implementação completa preserva título, cargas, rótulos, cores e geometria de ligações.
+- Preservada a leitura de blocos legados `chart` e `diagram` baseados em imagens, além de blocos químicos com fórmulas textuais/MathML.
+- Fortalecida a validação de gráficos: séries categóricas precisam compartilhar categorias; dispersão verifica X e Y; gráficos circulares rejeitam valores negativos ou soma nula; escalas são verificadas.
+- Figuras geométricas, diagramas e estruturas químicas vazias ou inconsistentes agora são sinalizados antes da importação.
+- Tabelas com linhas malformadas não são convertidas silenciosamente em linhas vazias.
+- Importações e renderizadores limitam a profundidade de blocos, o volume de pontos e séries e o tamanho de tabelas/diagramas, evitando pacotes que possam travar o navegador.
+- O worker de importação fecha a conexão com o IndexedDB tanto após a análise bem-sucedida quanto após erros.
+- Dispersão aceita pontos no formato `[x, y]` e expande automaticamente um eixo X constante quando não há escala informada.
+- Dependências `db.js` e `zip.js` do importador usam URLs versionadas e incluídas no pré-cache do Service Worker. O fallback offline também fica restrito ao cache deste aplicativo.
+- A estrutura do IndexedDB e o Schema 3.0.0 não foram alterados; pacotes 1.0.0 e 2.0.0 continuam aceitos.
+- Validação desta versão: testes automatizados de regressão e de integração do importador, sintaxe dos módulos, verificação dos recursos locais e integridade do ZIP. A execução visual headless permanece indisponível neste ambiente, inclusive para uma página HTML de teste vazia.
+
+
+## Atualização 1.12.0 — renderização vetorial ampliada, figuras em alternativas e navegação
+
+- Mantido o Schema 3.0.0, com compatibilidade de leitura para pacotes 1.0.0 e 2.0.0 e exportação no formato mais recente.
+- Gráficos estatísticos agora aceitam séries múltiplas para comparação, além do formato simples anterior; há suporte a barras agrupadas, linhas, área, dispersão e setores.
+- O plano cartesiano pode desenhar curvas polinomiais diretamente dos coeficientes, além de ligar pontos experimentais. A amostragem é feita pelo próprio Grafia, sem executar código enviado pelo pacote.
+- Figuras geométricas ampliadas com elipses e retângulos; diagramas aceitam conexões direcionadas e rótulos; estruturas químicas oferecem ajustes adicionais de ligações, cargas e rótulos.
+- A validação antes da importação verifica tipos de gráfico, valores numéricos, séries, escalas, formas geométricas e referências de átomos/nós.
+- Todos esses blocos podem ser usados tanto no enunciado e comando quanto nas alternativas por `alternativeContent`. Imagens continuam disponíveis para fotografias, charges, mapas e figuras originais que não possam ser reconstruídas com fidelidade.
+- O contador de questões marcadas é recalculado pelos registros da atividade e pelo cache sincronizado; a navegação mantém estados visuais distintos para questões certas, erradas, pendentes e marcadas.
+- O cache offline e as referências dos módulos foram atualizados para 1.12.0. Os dados locais e a estrutura do IndexedDB não são apagados nem migrados de forma destrutiva.
+- Validação desta versão: testes automatizados de regressão, sintaxe JavaScript e conferência da estrutura do ZIP.
+
 
 ## Atualização 1.10.8 — filtro 2.0.0 corrigido e opções avançadas de prova ENEM
 
-- Corrigido o filtro schema 2.0.0: a integridade de textos-base compartilhados agora é validada dentro do conjunto compatível, sem excluir uma questão 2.0.0 por causa de uma questão irmã de pacote antigo.
+- Corrigido o filtro schema 2.0.0/3.0.0: a integridade de textos-base compartilhados agora é validada dentro do conjunto compatível, sem excluir uma questão 2.0.0 por causa de uma questão irmã de pacote antigo.
 - O filtro de schema foi redesenhado como opção compacta e discreta; quando não há importações 2.0.0 reconhecidas, a interface informa que é necessário reimportar um pacote compatível.
 - A prova ENEM permite configurar o momento da correção (ao final, após cada questão ou em intervalos), a exibição de gabaritos/comentários, a navegação livre ou sequencial e a ordem estratégica ou aleatória das questões.
 - As mesmas configurações estão disponíveis ao criar uma prova ENEM a partir de um ou mais pacotes.
@@ -15,7 +43,7 @@
 - O painel de navegação agora permanece na revisão de atividades concluídas. É possível saltar entre questões, e o destaque acompanha a questão visível. O contador de marcações é um indicador numérico compacto e usa apenas as marcações da atividade aberta.
 - A lista de atividades pendentes e as atividades pausadas deixam de ser ocultadas enquanto outra atividade está em andamento. Cada tarefa recebe identificador próprio antes de ser salva, sem limite artificial de quantidade na listagem.
 - A Biblioteca foi reorganizada em Anotações, Favoritas e Coleções, com busca, filtro por matéria, ordenação de notas, contadores e criação de atividade a partir de favoritas ou coleções. Anotações aceitam categorias.
-- O montador comum, o modo ENEM e o criador a partir de pacotes oferecem seleção exclusiva de questões de pacotes Grafia schema 2.0.0. A versão do schema agora é registrada nos metadados de importação.
+- O montador comum, o modo ENEM e o criador a partir de pacotes oferecem seleção exclusiva de questões de pacotes Grafia schema 2.0.0/3.0.0. A versão do schema agora é registrada nos metadados de importação.
 - Importações antigas realizadas antes desta versão podem não conter o metadado da versão do schema. Elas são tratadas como “versão não identificada” e não entram no filtro 2.0.0 até serem reimportadas; não é feita classificação por suposição.
 - A atualização não altera o schema do IndexedDB nem apaga atividades, respostas, notas, favoritas, coleções ou pacotes existentes.
 - Validação local: testes automatizados de regressão, sintaxe dos módulos JavaScript e referências de cache/offline verificadas. A conferência visual em navegador headless não foi concluída neste ambiente.
@@ -73,7 +101,7 @@
 - São montadas 45 questões por área escolhida; dias diferentes continuam como tarefas separadas.
 - Questões já resolvidas ficam excluídas automaticamente no modo ENEM. O modo ignora filtros comuns de matéria/assunto/dificuldade para não reduzir a composição da prova.
 - O botão principal permanece visível no modo ENEM; os controles de configuração da atividade comum ficam ocultos enquanto o modo estiver ativo.
-- Schema 2.0.0, IndexedDB e dados locais mantidos.
+- Schema 2.0.0/3.0.0, IndexedDB e dados locais mantidos.
 - Testes automatizados: 16/16 aprovados; sintaxe dos módulos e referências de assets verificadas.
 
 ## Histórico da versão 1.10.2 — seleção estratégica de provas ENEM
@@ -109,7 +137,7 @@
 - Incluídos indicadores por área, matéria, dificuldade e assunto, evolução semanal, padrões/motivos de erro, histórico com título identificável e recomendações automáticas configuráveis. Dificuldades com poucas respostas são sinalizadas como indícios iniciais. A estimativa inspirada na TRI permanece experimental e depende de parâmetros fornecidos pelas questões.
 - Unificadas as opções de execução dos geradores normal e de pacotes: modo/intervalo de correção, comentários, navegação, cronômetro e pontuação negativa. O gerador de pacotes também permite incluir/excluir questões já resolvidas e escolher estratégia aleatória, equilibrada, por menor aproveitamento ou por revisões pendentes. A seleção continua preservando grupos de texto-base completos.
 - Acrescentada a renomeação de atividades pendentes, salvas, em andamento e concluídas. O título é guardado no registro da atividade e aparece no histórico sem modificar IDs de questões, respostas ou dados do pacote original.
-- Adicionada normalização retrocompatível das configurações e títulos de atividades antigas. A atualização não eleva a versão estrutural do IndexedDB, não apaga respostas e não altera o schema 2.0.0 dos pacotes de questões.
+- Adicionada normalização retrocompatível das configurações e títulos de atividades antigas. A atualização não eleva a versão estrutural do IndexedDB, não apaga respostas e não altera o schema 2.0.0/3.0.0 dos pacotes de questões.
 - Atualizados os arquivos versionados e o cache offline para 1.10.0.
 
 ### Compatibilidade e validação
@@ -128,14 +156,14 @@
 - A atividade continua em uma única sequência; textos-base compartilhados e a ordem de navegação são preservados.
 - Ao retomar uma atividade salva, respostas pendentes que já atingiram o limite configurado também são corrigidas automaticamente.
 - A opção continua configurável no gerador de atividades e em tarefas criadas a partir de pacotes.
-- Atualizado o cache offline e a versão registrada no banco local para 1.9.2. O schema 2.0.0 e os dados já armazenados não mudam.
+- Atualizado o cache offline e a versão registrada no banco local para 1.9.2. O schema 2.0.0/3.0.0 e os dados já armazenados não mudam.
 
 ## Atualização 1.9.1 — interface compacta
 
 - Removidos textos de orientação redundantes e microexplicações da interface. Rótulos de controles, estados, avisos de erro e confirmações importantes foram mantidos.
 - Simplificadas as mensagens de estados vazios, importação de imagens, filtros de tarefas, desempenho e restauração.
 - Removidos filtros de desfoque em superfícies de vidro, animações de entrada de páginas e movimentos de hover em telas sensíveis ao toque para reduzir o custo de renderização.
-- Não houve alteração no schema 2.0.0 nem na estrutura do IndexedDB.
+- Não houve alteração no schema 2.0.0/3.0.0 nem na estrutura do IndexedDB.
 
 ## Atualização 1.8.9 — Importação automática de imagens nas alternativas
 
@@ -238,9 +266,9 @@ Não abra o `index.html` diretamente pelo gerenciador de arquivos para uso perma
 
 ## Importar questões
 
-O fluxo principal utiliza um único ZIP, contendo um arquivo JSON de pacote (com `schemaVersion: "2.0.0"`; pacotes `1.0.0` antigos continuam aceitos) e os arquivos de imagem referenciados pelo JSON. A pasta e os caminhos das imagens são preservados dentro do ZIP. O importador também lê pacotes antigos que colocam o ZIP de imagens dentro do pacote principal, além de manter uma opção recolhida para importar JSON e ZIP separados.
+O fluxo principal utiliza um único ZIP, contendo um arquivo JSON de pacote (com `schemaVersion: "3.0.0"`; pacotes `1.0.0` e `2.0.0` antigos continuam aceitos) e os arquivos de imagem referenciados pelo JSON. A pasta e os caminhos das imagens são preservados dentro do ZIP. O importador também lê pacotes antigos que colocam o ZIP de imagens dentro do pacote principal, além de manter uma opção recolhida para importar JSON e ZIP separados.
 
-Consulte `SCHEMA_PACOTE.md` e `MODELO_PACOTE.json`. O schema 2.0.0 introduz blocos ordenados de conteúdo, comando estruturado e alternativas multimodais, mantendo a leitura de pacotes 1.0.0. O modelo começa com `questions: []`; não é um conjunto de questões fictícias. As imagens de resoluções gerais e de comentários individuais das alternativas usam o mesmo array `images` e o mesmo ZIP da importação; consulte as posições `explanation` e `alternative_explanation:A` no schema.
+Consulte `SCHEMA_PACOTE.md` e `MODELO_PACOTE.json`. O schema 3.0.0 introduz blocos ordenados de conteúdo, comando estruturado e alternativas multimodais, mantendo a leitura de pacotes 1.0.0. O modelo começa com `questions: []`; não é um conjunto de questões fictícias. As imagens de resoluções gerais e de comentários individuais das alternativas usam o mesmo array `images` e o mesmo ZIP da importação; consulte as posições `explanation` e `alternative_explanation:A` no schema.
 
 A importação verifica a estrutura, IDs estáveis e únicos, referências de imagens, textos-base, correspondência entre área e matéria, questões incompletas e duplicatas. Um `assetId` já existente não pode ser reutilizado para outro arquivo de imagem: o conteúdo é comparado para impedir que questões antigas passem a apontar silenciosamente para uma imagem diferente. Um ID já existente com enunciado/alternativas diferentes bloqueia a importação para evitar mesclagem acidental. Para detectar questões iguais com IDs de imagens ou textos-base diferentes, a comparação também considera o conteúdo do enunciado e das alternativas; quando essa correspondência textual é usada, a importação exige uma decisão manual para evitar unir questões com figuras diferentes. Em cada duplicata, escolha enriquecer, manter a versão atual ou substituir pela versão importada, mesmo que ela tenha menos informações. A substituição preserva os IDs usados por atividades e respostas, mantém favoritos e histórico de respostas, guarda até cinco versões anteriores e permite restaurá-las na tela de detalhes da questão. Questões incompletas podem ser editadas ou removidas da importação. A análise do ZIP único, do JSON e das imagens roda em um Web Worker quando o navegador oferece suporte, reduzindo o bloqueio da interface. A gravação ocorre em lotes de até 200 questões e 100 imagens. Se o navegador interromper a operação, reanalise o mesmo ZIP completo (ou o par antigo JSON/ZIP) para retomar por identificadores e deduplicação; esta versão ainda não usa um cursor de retomada formal. O ZIP é verificado por tamanho e CRC antes de os arquivos serem armazenados.
 
@@ -427,5 +455,5 @@ O importador agora extrai referências de figuras diretamente dos objetos das al
 
 - O editor de imagens da importação agora oferece posições imediatamente antes/depois de cada bloco de enunciado ou comando.
 - Imagens ancoradas não são renderizadas novamente no bloco original nem agrupadas no fim do enunciado.
-- A ordem é preservada também na exportação do pacote; não houve alteração do schema 2.0.0 nem migração destrutiva do banco local.
+- A ordem é preservada também na exportação do pacote; não houve alteração do schema 2.0.0/3.0.0 nem migração destrutiva do banco local.
 - Para inserir uma imagem no meio de um parágrafo, divida o parágrafo em dois blocos e escolha `after_block:<id>` no primeiro bloco.
