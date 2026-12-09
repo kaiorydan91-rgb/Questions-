@@ -1,4 +1,13 @@
-# Grafia Questions — versão 1.10.7
+# Grafia Questions — versão 1.10.8
+
+## Atualização 1.10.8 — filtro 2.0.0 corrigido e opções avançadas de prova ENEM
+
+- Corrigido o filtro schema 2.0.0: a integridade de textos-base compartilhados agora é validada dentro do conjunto compatível, sem excluir uma questão 2.0.0 por causa de uma questão irmã de pacote antigo.
+- O filtro de schema foi redesenhado como opção compacta e discreta; quando não há importações 2.0.0 reconhecidas, a interface informa que é necessário reimportar um pacote compatível.
+- A prova ENEM permite configurar o momento da correção (ao final, após cada questão ou em intervalos), a exibição de gabaritos/comentários, a navegação livre ou sequencial e a ordem estratégica ou aleatória das questões.
+- As mesmas configurações estão disponíveis ao criar uma prova ENEM a partir de um ou mais pacotes.
+- O embaralhamento mantém grupos de texto-base unidos.
+- A estimativa oficial da TRI não é calculada: o resultado continua baseado no gabarito e nos dados disponíveis no banco.
 
 ## Atualização 1.10.7 — desempenho, navegação, biblioteca e pacotes 2.0.0
 
@@ -9,7 +18,7 @@
 - O montador comum, o modo ENEM e o criador a partir de pacotes oferecem seleção exclusiva de questões de pacotes Grafia schema 2.0.0. A versão do schema agora é registrada nos metadados de importação.
 - Importações antigas realizadas antes desta versão podem não conter o metadado da versão do schema. Elas são tratadas como “versão não identificada” e não entram no filtro 2.0.0 até serem reimportadas; não é feita classificação por suposição.
 - A atualização não altera o schema do IndexedDB nem apaga atividades, respostas, notas, favoritas, coleções ou pacotes existentes.
-- Validação local: 52/52 testes automatizados aprovados, sintaxe dos módulos JavaScript e referências de cache/offline verificadas. A conferência visual em navegador headless não foi concluída neste ambiente.
+- Validação local: testes automatizados de regressão, sintaxe dos módulos JavaScript e referências de cache/offline verificadas. A conferência visual em navegador headless não foi concluída neste ambiente.
 
 ---
 
