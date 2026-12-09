@@ -36,7 +36,7 @@ test('histórico incremental consulta somente registros posteriores ao checkpoin
 
 test('metadados de versão não são rebaixados para 1.9.2 em cada abertura', () => {
   assert.doesNotMatch(db, /value !== '1\.9\.2'/);
-  assert.match(app, /getSetting\(state\.db, 'appVersion', ''\) !== '1\.10\.7'/);
+  assert.match(app, /getSetting\(state\.db, 'appVersion', ''\) !== '1\.10\.8'/);
 });
 
 test('desempenho usa índice agrupado de respostas por atividade', () => {

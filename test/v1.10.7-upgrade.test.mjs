@@ -32,7 +32,7 @@ test('filtro schema 2.0.0 alcança o gerador comum e o modo ENEM', () => {
 
 test('filtro schema 2.0.0 também aparece no gerador de pacotes, inclusive ENEM', () => {
   assert.match(app, /id="packageTaskSchemaV2Only"/);
-  assert.match(app, /filterQuestionsBySchemaV2\(draft\.ids\.map\(id=>questionById\(id\)\)\.filter\(Boolean\), draft\.schemaV2Only/);
+  assert.match(app, /const schemaUniverse = filterQuestionsBySchemaV2/);
   assert.match(app, /schemaV2Only: draft\.schemaV2Only, sourcePackageKeys:/);
 });
 
@@ -80,6 +80,6 @@ test('painel de erro do desempenho é removido após uma renderização bem-suce
 });
 
 test('service worker não mistura versão nova com arquivos antigos', () => {
-  assert.match(sw, /v1\.10\.7/);
+  assert.match(sw, /v1\.10\.8/);
   assert.doesNotMatch(sw, /\?v=1\.10\.6/);
 });

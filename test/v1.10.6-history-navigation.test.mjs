@@ -36,11 +36,11 @@ test('contador de marcadas tem apresentação compacta e responsiva', () => {
   assert.match(css, /\.compact-item-button:focus-visible\s*\{/);
 });
 
-test('app shell, service worker e worker usam a versão 1.10.7', () => {
-  assert.match(html, /app\.js\?v=1\.10\.7/);
-  assert.match(html, /app\.css\?v=1\.10\.7/);
-  assert.match(sw, /v1\.10\.7/);
-  assert.match(sw, /import-worker\.js\?v=1\.10\.7/);
-  assert.match(worker, /db\.js\?v=1\.10\.7/);
-  assert.match(worker, /importer\.js\?v=1\.10\.7/);
+test('app shell, service worker e worker usam a versão 1.10.8', () => {
+  assert.match(html, /app\.js\?v=1\.10\.8/);
+  assert.match(html, /app\.css\?v=1\.10\.8/);
+  assert.match(sw, /v1\.10\.8/);
+  assert.match(sw, /import-worker\.js\?v=1\.10\.8/);
+  assert.match(worker, /db\.js\?v=1\.10\.8/);
+  assert.match(worker, /importer\.js\?v=1\.10\.8/);
 });
