@@ -52,8 +52,8 @@ test('o filtro de versão tem apresentação compacta na interface principal e n
 });
 
 test('filtro schema 2.0.0 explica quando não há importação compatível', () => {
-  assert.match(app, /Nenhum pacote schema 2\.0\.0 foi identificado/);
-  assert.match(app, /Nenhuma questão 2\.0\.0 corresponde aos filtros atuais/);
+  assert.match(app, /Nenhum pacote schema 2\.0\.0 ou 3\.0\.0 foi identificado/);
+  assert.match(app, /Nenhuma questão 2\.0\.0\/3\.0\.0 corresponde aos filtros atuais/);
   assert.match(app, /id=\"packageTaskSchemaHint\"/);
   assert.match(app, /schemaHint\.classList\.toggle\('hidden', !noSchemaMatches\)/);
   assert.match(css, /\.schema-filter-hint\s*\{/);
@@ -92,11 +92,11 @@ test('intervalo de correção só aparece quando o modo por intervalo é selecio
   assert.match(app, /packageTaskEnemCorrectionIntervalRow'\)\?\.classList\.toggle\('hidden', \$\('#packageTaskEnemCorrectionMode'\)\?\.value !== 'interval'\)/);
 });
 
-test('service worker e módulos usam a versão de cache 1.10.8', () => {
-  assert.match(html, /app\.js\?v=1\.10\.8/);
-  assert.match(html, /app\.css\?v=1\.10\.8/);
-  assert.match(sw, /v1\.10\.8/);
-  assert.match(sw, /import-worker\.js\?v=1\.10\.8/);
-  assert.match(worker, /db\.js\?v=1\.10\.8/);
-  assert.match(worker, /importer\.js\?v=1\.10\.8/);
+test('service worker e módulos usam a versão de cache 1.13.0', () => {
+  assert.match(html, /app\.js\?v=1\.13\.0/);
+  assert.match(html, /app\.css\?v=1\.13\.0/);
+  assert.match(sw, /v1\.13\.0/);
+  assert.match(sw, /import-worker\.js\?v=1\.13\.0/);
+  assert.match(worker, /db\.js\?v=1\.13\.0/);
+  assert.match(worker, /importer\.js\?v=1\.13\.0/);
 });

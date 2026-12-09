@@ -16,7 +16,7 @@ function block(source, start, end) {
 
 test('versão do schema é salva no histórico de importações', () => {
   assert.match(app, /packageSchemaVersion:\s*String\(draft\.schemaVersion\s*\|\|\s*''\)/);
-  assert.match(app, /String\(record\.packageSchemaVersion\s*\|\|\s*''\) !== '2\.0\.0'/);
+  assert.match(app, /!\['2\.0\.0','3\.0\.0'\]\.includes\(String\(record\.packageSchemaVersion \|\| ''\)\)/);
 });
 
 test('filtro schema 2.0.0 alcança o gerador comum e o modo ENEM', () => {
@@ -80,6 +80,6 @@ test('painel de erro do desempenho é removido após uma renderização bem-suce
 });
 
 test('service worker não mistura versão nova com arquivos antigos', () => {
-  assert.match(sw, /v1\.10\.8/);
+  assert.match(sw, /v1\.13\.0/);
   assert.doesNotMatch(sw, /\?v=1\.10\.6/);
 });
