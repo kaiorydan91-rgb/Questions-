@@ -26,7 +26,7 @@ test('prova ENEM do banco permite configurar exclusão das resolvidas e cronôme
 });
 
 test('montagem ENEM aceita universo limitado a um pacote e áreas explícitas', () => {
-  assert.match(app, /function eligibleEnemQuestions\(areas = selectedEnemAreas\(\), excludeSolved = true, questionUniverse = state\.data\.questions \|\| \[\]\)/);
+  assert.match(app, /function eligibleEnemQuestions\(areas = selectedEnemAreas\(\), excludeSolved = true, questionUniverse = state\.data\.questions \|\| \[\], schemaV2Only = false, packageKeys = null/);
   assert.match(app, /questionUniverse:\s*universe,\s*areas,\s*excludeSolved,\s*source,\s*sourceName/);
   assert.match(app, /orderQuestionIdsWithTextBaseGroups\(dayIds, universe\)/);
   assert.match(app, /data-package-enem-area/);
@@ -45,9 +45,9 @@ test('linhas selecionáveis de questões foram compactadas por CSS', () => {
   assert.match(css, /\.task-question-choice small\s*\{[^}]*font-size:8px/s);
 });
 
-test('cache e referências da versão 1.10.6 estão alinhados', () => {
-  assert.match(html, /app\.js\?v=1\.10\.6/);
-  assert.match(html, /app\.css\?v=1\.10\.6/);
-  assert.match(sw, /v1\.10\.6/);
-  assert.match(worker, /\?v=1\.10\.6/);
+test('cache e referências da versão 1.10.7 estão alinhados', () => {
+  assert.match(html, /app\.js\?v=1\.10\.7/);
+  assert.match(html, /app\.css\?v=1\.10\.7/);
+  assert.match(sw, /v1\.10\.7/);
+  assert.match(worker, /\?v=1\.10\.7/);
 });
