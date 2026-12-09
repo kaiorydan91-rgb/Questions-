@@ -1,7 +1,7 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.7';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.7';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.7';
-import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.7';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.8';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.8';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.8';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.8';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -107,7 +107,7 @@ const AREA_HIGHLIGHT_DEFAULTS = {
 const DEFAULT_ACTIVITY_CONFIG = {
   correctionMode: 'end', correctionInterval: 5, showErrors: false,
   commentMode: 'available', navigationMode: 'free', timerEnabled: false,
-  timerMinutes: 90, negativeScoring: false
+  timerMinutes: 90, negativeScoring: false, questionOrder: 'strategic'
 };
 function normalizeActivityConfig(config = {}) {
   const mode = ['end', 'immediate', 'interval'].includes(config.correctionMode) ? config.correctionMode : 'end';
@@ -115,7 +115,10 @@ function normalizeActivityConfig(config = {}) {
     ...DEFAULT_ACTIVITY_CONFIG,
     ...config,
     correctionMode: mode,
-    correctionInterval: Math.min(100, Math.max(2, Number(config.correctionInterval) || 5))
+    correctionInterval: Math.min(100, Math.max(2, Number(config.correctionInterval) || 5)),
+    commentMode: ['available', 'result', 'hidden'].includes(config.commentMode) ? config.commentMode : 'available',
+    navigationMode: ['free', 'sequential'].includes(config.navigationMode) ? config.navigationMode : 'free',
+    questionOrder: ['strategic', 'random'].includes(config.questionOrder) ? config.questionOrder : 'strategic'
   };
 }
 function readCorrectionConfig(modeId = 'correctionMode', intervalId = 'correctionInterval') {
@@ -149,7 +152,7 @@ function renderTaskConfigFields(prefix = 'package', config = {}) {
     <b>Correção</b>
     <label class="field-label">Momento da correção<select id="${prefix}CorrectionMode"><option value="end" ${value.correctionMode==='end'?'selected':''}>Somente ao final</option><option value="immediate" ${value.correctionMode==='immediate'?'selected':''}>Após cada questão</option><option value="interval" ${value.correctionMode==='interval'?'selected':''}>A cada X questões respondidas (automático)</option></select></label>
     <label class="field-label ${value.correctionMode==='interval'?'':'hidden'}" id="${prefix}CorrectionIntervalRow">Questões por correção<input id="${prefix}CorrectionInterval" type="number" min="2" max="100" value="${Math.min(100,Math.max(2,Number(value.correctionInterval)||5))}"/></label>
-    <label class="field-label">Exibir comentários<select id="${prefix}CommentMode"><option value="available" ${value.commentMode==='available'?'selected':''}>Quando disponíveis</option><option value="result" ${value.commentMode==='result'?'selected':''}>Somente no resultado</option><option value="hidden" ${value.commentMode==='hidden'?'selected':''}>Não exibir durante a resolução</option></select></label>
+    <label class="field-label">Exibir comentários<select id="${prefix}CommentMode"><option value="available" ${value.commentMode==='available'?'selected':''}>Quando disponíveis</option><option value="result" ${value.commentMode==='result'?'selected':''}>Somente no resultado</option><option value="hidden" ${value.commentMode==='hidden'?'selected':''}>Não exibir comentários</option></select></label>
     <label class="field-label">Navegação<select id="${prefix}NavigationMode"><option value="free" ${value.navigationMode==='free'?'selected':''}>Livre</option><option value="sequential" ${value.navigationMode==='sequential'?'selected':''}>Sequencial</option></select></label>
     <label class="check-row"><input id="${prefix}TimerEnabled" type="checkbox" ${value.timerEnabled?'checked':''}/><span><b>Ativar cronômetro</b></span></label>
     <label class="field-label" id="${prefix}TimerDurationRow" style="opacity:${value.timerEnabled?'1':'.55'}">Tempo disponível (minutos)<input id="${prefix}TimerMinutes" type="number" min="1" max="600" value="${Math.min(600,Math.max(1,Number(value.timerMinutes)||90))}" ${value.timerEnabled?'':'disabled'}/></label>
@@ -629,7 +632,9 @@ function applyActivitySchemaFilter(ids, config = null) {
   const sourceIds = (Array.isArray(ids) ? ids : []).map(String);
   if (!enabled) return sourceIds;
   const candidates = filterQuestionsBySchemaV2(sourceIds.map(id => questionById(id)).filter(Boolean), true);
-  const completeGroups = keepOnlyCompleteTextBaseGroups(candidates, (state.data.questions || []).map(question => String(question.id)));
+  // Do not let a sibling from an unversioned/older package invalidate a valid
+  // 2.0.0 group. The explicit schema-filtered set defines this task's universe.
+  const completeGroups = keepOnlyCompleteTextBaseGroups(candidates, [...schemaV2QuestionIds()]);
   const allowed = new Set(completeGroups.map(question => String(question.id)));
   return sourceIds.filter(id => allowed.has(id));
 }
@@ -653,8 +658,13 @@ function eligibleQuestions() {
     const topicMatch = !normalizedTopics.length || normalizedTopics.some(topic => questionTopics.some(value => value.includes(topic)));
     return schemaMatch && contentMatch && topicMatch && (!difficulty || q.difficulty === difficulty) && (includeSolved || !answeredIds.has(q.id));
   }).map(q => ({ ...q, isDue: dueIds.has(q.id) }));
+  // When the schema filter is active, validate shared text-base groups only
+  // against the schema-2.0.0 universe. Comparing with the entire bank used to
+  // discard valid 2.0.0 questions whenever a sibling belonged to an older
+  // package, which left the activity builder empty even though eligible items
+  // existed.
   return state.activityFilters.schemaV2Only
-    ? keepOnlyCompleteTextBaseGroups(filtered, state.data.questions.map(q => q.id))
+    ? keepOnlyCompleteTextBaseGroups(filtered, [...schemaV2Ids])
     : filtered;
 }
 function buildActivityTopicCatalog() {
@@ -898,6 +908,7 @@ function renderEnemBuilder(availableQuestions = null) {
   $('#enemCustomization')?.classList.toggle('hidden', !enemMode);
   const enemTimerEnabled = $('#enemTimerEnabled')?.checked !== false;
   ['#enemDay1Minutes', '#enemDay2Minutes'].forEach(selector => { const input = $(selector); if (input) input.disabled = !enemTimerEnabled; });
+  $('#enemCorrectionIntervalRow')?.classList.toggle('hidden', $('#enemCorrectionMode')?.value !== 'interval');
 
   if (!enemMode) {
     const count = availableQuestions?.length ?? eligibleQuestions().length;
@@ -938,7 +949,12 @@ async function createEnemExamTasks({
   sourcePackageKeys = null,
   timerEnabled = true,
   day1Minutes = 330,
-  day2Minutes = 300
+  day2Minutes = 300,
+  correctionMode = 'end',
+  correctionInterval = 5,
+  commentMode = 'available',
+  navigationMode = 'free',
+  questionOrder = 'strategic'
 } = {}) {
   const storedActivities = await getAll(state.db, 'activities');
   state.data.activities = storedActivities;
@@ -979,7 +995,9 @@ async function createEnemExamTasks({
     });
     if (!selection) return null;
     return {
-      units: orderStrategicEnemUnits(selection.units, { area, getSubject: questionSubject }),
+      units: questionOrder === 'random'
+        ? randomize(orderStrategicEnemUnits(selection.units, { area, getSubject: questionSubject }))
+        : orderStrategicEnemUnits(selection.units, { area, getSubject: questionSubject }),
       report: selection.report
     };
   };
@@ -1033,9 +1051,9 @@ async function createEnemExamTasks({
       source: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, ...(source ? { origin: source } : {}) },
       config: normalizeActivityConfig({
         ...DEFAULT_ACTIVITY_CONFIG,
-        correctionMode: 'end', commentMode: 'available', navigationMode: 'free',
+        correctionMode, correctionInterval, commentMode, navigationMode,
         timerEnabled: Boolean(timerEnabled), timerMinutes, negativeScoring: false, strategy: 'enem-strategic',
-        exam: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, questionCount, excludeSolved, schemaV2Only: Boolean(schemaV2Only), strategyVersion: ENEM_STRATEGY_VERSION, strategyReport: dayAreas.map(area => ({ area, segments: strategyByArea.get(area) || [] })) }
+        exam: { type: 'enem', examId, day: plan.day, totalDays: 2, areas: dayAreas, questionCount, excludeSolved, schemaV2Only: Boolean(schemaV2Only), questionOrder, strategyVersion: ENEM_STRATEGY_VERSION, strategyReport: dayAreas.map(area => ({ area, segments: strategyByArea.get(area) || [] })) }
       }),
       schemaVersion: 1
     });
@@ -1061,7 +1079,13 @@ function renderActivityBuilder() {
   $('#activitySession').classList.add('hidden');
   const available = eligibleQuestions();
   $('#eligibleCount').textContent = `${available.length} ${available.length === 1 ? 'questão elegível' : 'questões elegíveis'}`;
-  $('#eligibleHint').textContent = '';
+  const schemaEnabled = Boolean(state.activityFilters.schemaV2Only);
+  const schemaIds = schemaEnabled ? schemaV2QuestionIds() : null;
+  $('#eligibleHint').textContent = !available.length && schemaEnabled
+    ? (!schemaIds.size
+      ? 'Nenhum pacote schema 2.0.0 foi identificado. Reimporte um pacote nesse formato para usar este filtro.'
+      : 'Nenhuma questão 2.0.0 corresponde aos filtros atuais ou aos critérios de texto-base.')
+    : '';
   $('#createActivity').disabled = available.length === 0;
   $('#activityNoQuestions').classList.toggle('hidden', state.data.questions.length > 0);
   const schemaToggle = $('#activitySchemaV2Only');
@@ -1138,7 +1162,13 @@ async function saveCustomActivityTopic(value) {
 function renderEligibleActivityCount() {
   const available = eligibleQuestions();
   $('#eligibleCount').textContent = `${available.length} ${available.length === 1 ? 'questão elegível' : 'questões elegíveis'}`;
-  $('#eligibleHint').textContent = '';
+  const schemaEnabled = Boolean(state.activityFilters.schemaV2Only);
+  const schemaIds = schemaEnabled ? schemaV2QuestionIds() : null;
+  $('#eligibleHint').textContent = !available.length && schemaEnabled
+    ? (!schemaIds.size
+      ? 'Nenhum pacote schema 2.0.0 foi identificado. Reimporte um pacote nesse formato para usar este filtro.'
+      : 'Nenhuma questão 2.0.0 corresponde aos filtros atuais ou aos critérios de texto-base.')
+    : '';
   $('#createActivity').disabled = available.length === 0;
   renderEnemBuilder(available);
 }
@@ -2807,11 +2837,22 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.7</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.8</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
   <label class="check-row package-enem-toggle"><input id="packageTaskEnemToggle" type="checkbox"/><span><b>Criar como prova do ENEM</b></span></label>
-  <label class="check-row schema-filter-row"><input id="packageTaskSchemaV2Only" type="checkbox"/><span><b>Somente questões de pacotes schema 2.0.0</b><small>Pacotes importados antes da 1.10.7, sem versão registrada, não entram neste filtro.</small></span></label>
-  <section class="package-enem-panel hidden" id="packageTaskEnemPanel"><div class="task-builder-section-title"><div><b>Áreas da prova</b><small>Selecione ao menos uma área disponível neste pacote.</small></div></div><div class="package-enem-area-grid" id="packageTaskEnemAreas"></div><label class="check-row"><input id="packageTaskEnemExcludeSolved" type="checkbox" checked/><span><b>Não repetir questões já resolvidas na plataforma</b></span></label><label class="check-row"><input id="packageTaskEnemTimerEnabled" type="checkbox" checked/><span><b>Usar cronômetro</b></span></label><div class="enem-time-grid"><label>1º dia · minutos<input id="packageTaskEnemDay1Minutes" type="number" min="1" max="600" value="330"/></label><label>2º dia · minutos<input id="packageTaskEnemDay2Minutes" type="number" min="1" max="600" value="300"/></label></div><div class="package-enem-availability" id="packageTaskEnemAvailability">Selecione as áreas para verificar a disponibilidade.</div></section>
+  <label class="schema-filter-compact"><input id="packageTaskSchemaV2Only" type="checkbox"/><span>Limitar aos pacotes schema 2.0.0</span><small>Filtro opcional</small></label>
+  <small class="schema-filter-hint hidden" id="packageTaskSchemaHint"></small>
+  <section class="package-enem-panel hidden" id="packageTaskEnemPanel"><div class="task-builder-section-title"><div><b>Áreas da prova</b><small>Selecione ao menos uma área disponível neste pacote.</small></div></div><div class="package-enem-area-grid" id="packageTaskEnemAreas"></div>
+  <div class="enem-preferences-grid package-enem-preferences">
+  <label><span>Momento da correção</span><select id="packageTaskEnemCorrectionMode"><option value="end">Somente ao final</option><option value="immediate">Após cada questão</option><option value="interval">A cada X respostas</option></select></label>
+  <label class="hidden" id="packageTaskEnemCorrectionIntervalRow"><span>Questões por correção</span><input id="packageTaskEnemCorrectionInterval" type="number" min="2" max="100" value="5"/></label>
+  <label><span>Gabarito e comentários</span><select id="packageTaskEnemCommentMode"><option value="available">Quando disponíveis</option><option value="result">Somente no resultado</option><option value="hidden">Não exibir comentários</option></select></label>
+  <label><span>Navegação entre questões</span><select id="packageTaskEnemNavigationMode"><option value="free">Livre</option><option value="sequential">Sequencial</option></select></label>
+  <label><span>Ordem das questões</span><select id="packageTaskEnemQuestionOrder"><option value="strategic">Organizada por matéria</option><option value="random">Aleatória (preserva textos-base)</option></select></label>
+  </div>
+  <p class="fine-print enem-score-note">O resultado mostra acertos, percentual e diagnóstico por matéria. Não representa uma nota TRI oficial.</p>
+  <div class="enem-settings-divider"></div>
+  <label class="check-row"><input id="packageTaskEnemExcludeSolved" type="checkbox" checked/><span><b>Não repetir questões já resolvidas na plataforma</b></span></label><label class="check-row"><input id="packageTaskEnemTimerEnabled" type="checkbox" checked/><span><b>Usar cronômetro</b></span></label><div class="enem-time-grid"><label>1º dia · minutos<input id="packageTaskEnemDay1Minutes" type="number" min="1" max="600" value="330"/></label><label>2º dia · minutos<input id="packageTaskEnemDay2Minutes" type="number" min="1" max="600" value="300"/></label></div><div class="package-enem-availability" id="packageTaskEnemAvailability">Selecione as áreas para verificar a disponibilidade.</div></section>
   <div id="packageTaskStandardControls">
   <section class="task-builder-section"><div class="task-builder-section-title"><div><b>Filtrar questões</b><small></small></div><button class="text-button" type="button" data-action="clear-task-filters">Limpar todos</button></div><div class="task-builder-filter-grid">${buildTaskFilterGroup('Área','areas',areas)}${buildTaskFilterGroup('Matéria','subjects',subjects)}${buildTaskFilterGroup('Assunto / subassunto','topics',topics)}</div></section>
   <div class="task-builder-controls"><label class="field-label"><span>Modo de seleção</span><select id="packageTaskMode"><option value="all">Todas as questões disponíveis</option><option value="random">Quantidade personalizada</option><option value="manual">Selecionar manualmente</option></select></label><label class="field-label"><span>Dificuldade</span><select id="packageTaskDifficulty"><option value="">Todas</option><option>Fácil</option><option>Média</option><option>Difícil</option></select></label></div>
@@ -2850,8 +2891,13 @@ function taskBuilderCandidates() {
   const includeSolved = $('#packageTaskIncludeSolved')?.checked !== false;
   const completedIds = new Set((state.data.activities || []).filter(item=>item.status==='completed').map(item=>item.id));
   const answeredIds = new Set((state.data.answers || []).filter(answer=>completedIds.has(answer.activityId) && answer.response != null && answer.response !== '' && answer.isCorrect != null).map(answer=>String(answer.questionId)));
-  const filtered = filterQuestionsBySchemaV2(draft.ids.map(id=>questionById(id)).filter(Boolean), draft.schemaV2Only, draft.source?.packageKeys || (draft.source?.packageKey ? [draft.source.packageKey] : null)).filter(q=>(!areas.size||areas.has(normalizeSearch(questionArea(q))))&&(!subjects.size||subjects.has(normalizeSearch(questionSubject(q))))&&(!topics.size||topicValues(q).some(value=>topics.has(normalizeSearch(value))))&&(!difficulty||normalizeSearch(q.difficulty)===normalizeSearch(difficulty))&&(includeSolved||!answeredIds.has(String(q.id))));
-  return keepOnlyCompleteTextBaseGroups(filtered, draft.ids);
+  const schemaUniverse = filterQuestionsBySchemaV2(
+    draft.ids.map(id => questionById(id)).filter(Boolean),
+    draft.schemaV2Only,
+    draft.source?.packageKeys || (draft.source?.packageKey ? [draft.source.packageKey] : null)
+  );
+  const filtered = schemaUniverse.filter(q=>(!areas.size||areas.has(normalizeSearch(questionArea(q))))&&(!subjects.size||subjects.has(normalizeSearch(questionSubject(q))))&&(!topics.size||topicValues(q).some(value=>topics.has(normalizeSearch(value))))&&(!difficulty||normalizeSearch(q.difficulty)===normalizeSearch(difficulty))&&(includeSolved||!answeredIds.has(String(q.id))));
+  return keepOnlyCompleteTextBaseGroups(filtered, draft.schemaV2Only ? schemaUniverse.map(question => question.id) : draft.ids);
 }
 function renderImportTaskBuilder() {
   const draft=state.importTaskDraft; if(!draft||!$('#packageTaskMode')) return;
@@ -2859,6 +2905,18 @@ function renderImportTaskBuilder() {
   $('#packageTaskEnemToggle').checked = enemMode;
   const schemaOnlyToggle = $('#packageTaskSchemaV2Only');
   if (schemaOnlyToggle) schemaOnlyToggle.checked = Boolean(draft.schemaV2Only);
+  const schemaHint = $('#packageTaskSchemaHint');
+  if (schemaHint) {
+    const schemaPackageKeys = draft.source?.packageKeys || (draft.source?.packageKey ? [draft.source.packageKey] : null);
+    const schemaCandidates = draft.schemaV2Only
+      ? filterQuestionsBySchemaV2(draft.ids.map(id => questionById(id)).filter(Boolean), true, schemaPackageKeys)
+      : [];
+    const noSchemaMatches = draft.schemaV2Only && schemaCandidates.length === 0;
+    schemaHint.classList.toggle('hidden', !noSchemaMatches);
+    schemaHint.textContent = noSchemaMatches
+      ? 'Este pacote não possui questões identificadas como schema 2.0.0. Reimporte a versão 2.0.0 do pacote para habilitar o filtro.'
+      : '';
+  }
   $('#packageTaskEnemPanel').classList.toggle('hidden', !enemMode);
   $('#packageTaskStandardControls').classList.toggle('hidden', enemMode);
   const resolveButton = $('#modalFooter button[data-action="resolve-import-task"]');
@@ -2868,6 +2926,7 @@ function renderImportTaskBuilder() {
   if (enemMode) {
     const packageTimerEnabled = $('#packageTaskEnemTimerEnabled')?.checked !== false;
     ['#packageTaskEnemDay1Minutes', '#packageTaskEnemDay2Minutes'].forEach(selector => { const input = $(selector); if (input) input.disabled = !packageTimerEnabled; });
+    $('#packageTaskEnemCorrectionIntervalRow')?.classList.toggle('hidden', $('#packageTaskEnemCorrectionMode')?.value !== 'interval');
     const availableAreas = packageEnemAvailableAreas();
     draft.enemAreas = (draft.enemAreas || []).filter(area => availableAreas.includes(area));
     $('#packageTaskEnemAreas').innerHTML = availableAreas.map(area => `<button type="button" class="filter-chip ${draft.enemAreas.includes(area) ? 'selected' : ''}" data-package-enem-area="${safeAttr(area)}" aria-pressed="${draft.enemAreas.includes(area)}">${escapeHTML(area)}</button>`).join('') || '<span class="empty-inline">Este pacote não contém áreas reconhecidas para uma prova ENEM.</span>';
@@ -2962,7 +3021,12 @@ async function saveImportTask(resolveNow=false) {
       questionUniverse: universe, areas, excludeSolved, source, sourceName, schemaV2Only: draft.schemaV2Only, sourcePackageKeys: source.packageKeys || (source.packageKey ? [source.packageKey] : null),
       timerEnabled: $('#packageTaskEnemTimerEnabled')?.checked !== false,
       day1Minutes: $('#packageTaskEnemDay1Minutes')?.value || 330,
-      day2Minutes: $('#packageTaskEnemDay2Minutes')?.value || 300
+      day2Minutes: $('#packageTaskEnemDay2Minutes')?.value || 300,
+      correctionMode: $('#packageTaskEnemCorrectionMode')?.value || 'end',
+      correctionInterval: $('#packageTaskEnemCorrectionInterval')?.value || 5,
+      commentMode: $('#packageTaskEnemCommentMode')?.value || 'available',
+      navigationMode: $('#packageTaskEnemNavigationMode')?.value || 'free',
+      questionOrder: $('#packageTaskEnemQuestionOrder')?.value || 'strategic'
     });
     if (created) { state.importTaskDraft = null; closeModal(); }
     return;
@@ -3192,7 +3256,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.10.7', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.10.8', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3827,7 +3891,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  if (await getSetting(state.db, 'appVersion', '') !== '1.10.7') await setSetting(state.db, 'appVersion', '1.10.7');
+  if (await getSetting(state.db, 'appVersion', '') !== '1.10.8') await setSetting(state.db, 'appVersion', '1.10.8');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -4468,6 +4532,8 @@ document.addEventListener('change', async event => {
     return;
   }
   if (target.id === 'packageTaskEnemToggle' && state.importTaskDraft) { state.importTaskDraft.enemMode = target.checked; renderImportTaskBuilder(); return; }
+  if (target.id === 'enemCorrectionMode') $('#enemCorrectionIntervalRow')?.classList.toggle('hidden', target.value !== 'interval');
+  if (target.id === 'packageTaskEnemCorrectionMode') $('#packageTaskEnemCorrectionIntervalRow')?.classList.toggle('hidden', target.value !== 'interval');
   if (target.id === 'packageTaskSchemaV2Only' && state.importTaskDraft) { state.importTaskDraft.schemaV2Only = target.checked; state.importTaskDraft.selectedIds.clear(); state.importTaskDraft.manualPage = 0; renderImportTaskBuilder(); return; }
   if ((target.id === 'packageTaskEnemExcludeSolved' || target.id === 'packageTaskEnemTimerEnabled') && state.importTaskDraft) { renderImportTaskBuilder(); return; }
   if (target.id==='packageTaskMode' || target.id==='packageTaskDifficulty' || target.id==='packageTaskQuantity' || target.id==='packageTaskStrategy' || target.id==='packageTaskIncludeSolved' || target.id==='packageTimerEnabled') { if(state.importTaskDraft) { state.importTaskDraft.manualPage=0; renderImportTaskBuilder(); } return; }
@@ -4572,7 +4638,12 @@ document.addEventListener('click', event => {
         excludeSolved: $('#enemExcludeSolved')?.checked !== false,
         timerEnabled: $('#enemTimerEnabled')?.checked !== false,
         day1Minutes: $('#enemDay1Minutes')?.value || 330,
-        day2Minutes: $('#enemDay2Minutes')?.value || 300
+        day2Minutes: $('#enemDay2Minutes')?.value || 300,
+        correctionMode: $('#enemCorrectionMode')?.value || 'end',
+        correctionInterval: $('#enemCorrectionInterval')?.value || 5,
+        commentMode: $('#enemCommentMode')?.value || 'available',
+        navigationMode: $('#enemNavigationMode')?.value || 'free',
+        questionOrder: $('#enemQuestionOrder')?.value || 'strategic'
       }).catch(error => { console.error('Falha ao montar prova ENEM:', error); toast('Não foi possível montar a prova ENEM.'); });
     } else {
       makeActivity().catch(error => { console.error('Falha ao criar atividade:', error); toast('Não foi possível criar a atividade.'); });
@@ -4604,7 +4675,7 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    if (await getSetting(state.db, 'appVersion', '') !== '1.10.7') await setSetting(state.db, 'appVersion', '1.10.7');
+    if (await getSetting(state.db, 'appVersion', '') !== '1.10.8') await setSetting(state.db, 'appVersion', '1.10.8');
     await refreshData(false);
     // Load a previously running activity before renderAll(). renderAll() can
     // auto-resume one itself; doing both here used to query the same answers
@@ -4617,7 +4688,7 @@ async function initialize() {
     renderAll();
     scheduleLegacyPackageCleanup();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.10.7',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.10.8',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);
