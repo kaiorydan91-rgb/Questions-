@@ -2835,3 +2835,83 @@ body { background-attachment: scroll !important; }
   .library-overview-card { flex-direction: column; align-items: flex-start; }
   .library-overview-card small { line-height: 1.25; }
 }
+
+/* Grafia Questions 1.10.8 — discreet schema filter and expanded ENEM preferences. */
+.schema-filter-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 5px 0 2px;
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.schema-filter-compact input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--peach);
+  flex: 0 0 auto;
+}
+.schema-filter-compact small {
+  color: var(--muted);
+  opacity: .62;
+  font-size: 8px;
+  font-weight: 500;
+}
+.schema-filter-hint {
+  display: block;
+  max-width: 520px;
+  margin: 0 0 7px 20px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.45;
+}
+.enem-preferences-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 11px;
+  margin: 2px 0 9px;
+}
+.enem-preferences-grid label {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.35;
+}
+.enem-preferences-grid label span { font-weight: 650; }
+.enem-preferences-grid select,
+.enem-preferences-grid input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: rgba(12,15,31,.32);
+  font: inherit;
+  font-size: 10px;
+}
+.enem-settings-divider {
+  height: 1px;
+  margin: 8px 0;
+  background: var(--line);
+  opacity: .7;
+}
+.package-enem-preferences { margin-top: 4px; }
+@media(max-width:420px) {
+  .enem-preferences-grid { grid-template-columns: minmax(0,1fr); gap: 7px; }
+  .enem-preferences-grid select,
+  .enem-preferences-grid input { min-height: 32px; }
+}
+
+.enem-score-note { margin: 0 0 8px; opacity: .78; font-size: 8px; line-height: 1.45; }
