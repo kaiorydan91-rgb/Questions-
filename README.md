@@ -1,4 +1,17 @@
-# Grafia Questions — versão 1.10.6
+# Grafia Questions — versão 1.10.7
+
+## Atualização 1.10.7 — desempenho, navegação, biblioteca e pacotes 2.0.0
+
+- A tela de desempenho ganhou atualização explícita dos dados locais, tratamento de falhas e leituras defensivas do histórico. O cálculo experimental inspirado na TRI limita o conjunto calibrado usado em cada estimativa para evitar processamento excessivo em históricos extensos.
+- O painel de navegação agora permanece na revisão de atividades concluídas. É possível saltar entre questões, e o destaque acompanha a questão visível. O contador de marcações é um indicador numérico compacto e usa apenas as marcações da atividade aberta.
+- A lista de atividades pendentes e as atividades pausadas deixam de ser ocultadas enquanto outra atividade está em andamento. Cada tarefa recebe identificador próprio antes de ser salva, sem limite artificial de quantidade na listagem.
+- A Biblioteca foi reorganizada em Anotações, Favoritas e Coleções, com busca, filtro por matéria, ordenação de notas, contadores e criação de atividade a partir de favoritas ou coleções. Anotações aceitam categorias.
+- O montador comum, o modo ENEM e o criador a partir de pacotes oferecem seleção exclusiva de questões de pacotes Grafia schema 2.0.0. A versão do schema agora é registrada nos metadados de importação.
+- Importações antigas realizadas antes desta versão podem não conter o metadado da versão do schema. Elas são tratadas como “versão não identificada” e não entram no filtro 2.0.0 até serem reimportadas; não é feita classificação por suposição.
+- A atualização não altera o schema do IndexedDB nem apaga atividades, respostas, notas, favoritas, coleções ou pacotes existentes.
+- Validação local: 52/52 testes automatizados aprovados, sintaxe dos módulos JavaScript e referências de cache/offline verificadas. A conferência visual em navegador headless não foi concluída neste ambiente.
+
+---
 
 ## Atualização 1.10.6 — revisão pelo histórico e contador de questões marcadas
 

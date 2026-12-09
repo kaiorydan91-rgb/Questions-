@@ -12,7 +12,7 @@
 <link href="./manifest.webmanifest" rel="manifest"/>
 <link href="./icons/icon-192.png" rel="icon" sizes="192x192"/>
 <link href="./icons/icon-192.png" rel="apple-touch-icon"/>
-<link href="./css/app.css?v=1.10.6" rel="stylesheet"/>
+<link href="./css/app.css?v=1.10.7" rel="stylesheet"/>
 <title>Grafia Questions</title>
 </head>
 <body>
@@ -99,6 +99,7 @@
 <div class="full-field">
 <div class="area-mode-heading"><span class="field-title">Áreas de conhecimento</span><label class="enem-mode-toggle" for="enemModeToggle"><input id="enemModeToggle" type="checkbox"/><span>Prova ENEM</span></label></div>
 <div aria-label="Selecionar áreas de conhecimento" class="filter-chip-grid" id="activityAreaFilters"></div>
+<label class="check-row schema-filter-row activity-schema-filter"><input id="activitySchemaV2Only" type="checkbox"/><span><b>Somente questões de pacotes schema 2.0.0</b><small>O filtro vale para atividades comuns e provas ENEM. Importações antigas sem versão registrada ficam fora até serem reimportadas.</small></span></label>
 <small class="enem-mode-hint hidden" id="enemModeHint">Selecione as áreas. Cada área selecionada adiciona 45 questões; os dias são separados automaticamente.</small><div class="enem-customization hidden" id="enemCustomization"><label class="check-row"><input id="enemExcludeSolved" type="checkbox" checked/><span><b>Não repetir questões já resolvidas na plataforma</b></span></label><label class="check-row"><input id="enemTimerEnabled" type="checkbox" checked/><span><b>Usar cronômetro</b></span></label><div class="enem-time-grid"><label>1º dia · minutos<input id="enemDay1Minutes" type="number" min="1" max="600" value="330"/></label><label>2º dia · minutos<input id="enemDay2Minutes" type="number" min="1" max="600" value="300"/></label></div></div>
 </div>
 <div class="full-field" id="activitySubjectsField"><span class="field-title">Matérias</span><div aria-label="Selecionar matérias" class="filter-chip-grid subject-filter-grid" id="activitySubjectFilters"></div></div>
@@ -128,12 +129,13 @@
 <div class="hidden" id="activitySession"></div>
 </section>
 <section class="page" data-page-id="performance" id="page-performance">
-<div class="page-heading"><div><div class="eyebrow">INTELIGÊNCIA DE DESEMPENHO</div><h1>Desempenho</h1></div><button class="button secondary" type="button" data-action="print-performance">Exportar relatório PDF ↗</button></div>
+<div class="page-heading"><div><div class="eyebrow">INTELIGÊNCIA DE DESEMPENHO</div><h1>Desempenho</h1><small class="performance-sync" id="performanceSync" aria-live="polite">Dados registrados neste dispositivo.</small></div><div class="inline-actions"><button class="button secondary" type="button" data-action="refresh-performance">Atualizar dados</button><button class="button secondary" type="button" data-action="print-performance">Exportar relatório PDF ↗</button></div></div>
 <div class="glass-card performance-toolbar">
 <div class="performance-filter-grid"><label><span>Período de análise</span><select id="performancePeriod"><option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option><option value="90">Últimos 90 dias</option><option value="all" selected>Todo o histórico</option></select></label><label><span>Área</span><select id="performanceAreaFilter"><option value="">Todas as áreas</option></select></label><label><span>Matéria</span><select id="performanceSubjectFilter"><option value="">Todas as matérias</option></select></label><label><span>Assunto / subassunto</span><select id="performanceTopicFilter"><option value="">Todos os assuntos</option></select></label></div>
 <p class="fine-print hidden" id="performancePeriodNote"></p>
 <button class="text-button" type="button" data-action="clear-performance-filters">Limpar filtros</button>
 </div>
+<div class="glass-card empty-inline hidden" id="performanceError" role="status"></div>
 <div class="glass-card empty-state" id="performanceEmpty"><span class="empty-symbol large">▥</span><h2>Conclua uma atividade para iniciar seu histórico</h2><p class="fine-print">Respostas de atividades concluídas serão reunidas aqui, inclusive novas tentativas das mesmas questões.</p><button class="button secondary" data-page="activity">Montar atividade</button></div>
 <div class="glass-card empty-state hidden" id="performanceNoResults"><span class="empty-symbol large">⌕</span><h2>Nenhuma atividade corresponde a estes filtros</h2><p class="fine-print">Há atividades concluídas, mas não existem questões correspondentes ao período ou aos filtros selecionados.</p><button class="button secondary" type="button" data-action="clear-performance-filters">Limpar filtros</button></div>
 <div class="hidden" id="performanceData"><div id="performanceOverview"></div><div class="metric-grid" id="performanceMetrics"></div><article class="glass-card confidence-card"><div class="card-heading"><div><div class="eyebrow">SEGURANÇA NAS RESPOSTAS</div><h2>Confiança e precisão</h2></div></div><div class="confidence-stats" id="confidenceStats"></div></article><div class="analysis-grid"><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR ÁREA</div><h2>Domínio por área</h2></div></div><div class="bar-list" id="areaBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">VISÃO POR MATÉRIA</div><h2>Precisão por matéria</h2></div></div><div class="bar-list" id="subjectBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">NÍVEL DE DIFICULDADE</div><h2>Precisão por dificuldade</h2></div></div><div class="bar-list" id="difficultyBars"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Assuntos para retomar</h2></div></div><div class="compact-list" id="weakTopics"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">PADRÕES DAS QUESTÕES</div><h2>Categorias associadas aos erros</h2></div></div><div class="compact-list" id="errorPatternList"></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">AUTODIAGNÓSTICO</div><h2>Motivos de erro informados</h2></div></div><div class="compact-list" id="errorReasonList"></div></article></div>
@@ -149,9 +151,24 @@
 <div class="glass-card empty-state" id="reviewEmpty"><span class="empty-symbol large">↻</span><h2>Nenhuma revisão cadastrada</h2></div>
 </section>
 <section class="page" data-page-id="library" id="page-library">
-<div class="page-heading"><div><div class="eyebrow">MATERIAL DE APOIO</div><h1>Biblioteca</h1></div><button class="button primary" data-action="new-note">＋ Nova anotação</button></div>
-<div class="library-grid"><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">ANOTAÇÕES</div><h2>Suas notas</h2></div></div><div class="note-list" id="notesList"></div><div class="empty-inline" id="notesEmpty"><span class="empty-symbol">✎</span><b>Nenhuma anotação ainda</b></div></article><article class="glass-card"><div class="card-heading"><div><div class="eyebrow">SELEÇÃO PESSOAL</div><h2>Questões favoritas</h2></div></div><div class="compact-list" id="favoriteList"></div><div class="empty-inline" id="favoritesEmpty"><span class="empty-symbol">☆</span><b>Sem favoritas</b></div></article></div>
-<article class="glass-card collections-card"><div class="card-heading"><div><div class="eyebrow">COLEÇÕES</div><h2>Listas organizadas</h2></div><button class="text-button" data-action="new-collection">＋ Criar coleção</button></div><div class="collection-list" id="collectionsList"></div><div class="empty-inline" id="collectionsEmpty">Nenhuma coleção criada.</div></article>
+<div class="page-heading"><div><div class="eyebrow">MATERIAL DE APOIO</div><h1>Biblioteca</h1><p class="page-subtitle">Reúna resumos, fórmulas, questões importantes e listas de estudo em um só lugar.</p></div><button class="button primary" data-action="new-note">＋ Nova anotação</button></div>
+<div class="library-overview-grid">
+<article class="library-overview-card"><span class="library-overview-icon">✎</span><div><strong id="libraryNotesCount">0</strong><small>Anotações</small></div></article>
+<article class="library-overview-card"><span class="library-overview-icon">☆</span><div><strong id="libraryFavoritesCount">0</strong><small>Questões favoritas</small></div></article>
+<article class="library-overview-card"><span class="library-overview-icon">▣</span><div><strong id="libraryCollectionsCount">0</strong><small>Coleções pessoais</small></div></article>
+</div>
+<article class="glass-card library-tools">
+<label class="search-field"><span>⌕</span><input id="librarySearch" type="search" autocomplete="off" placeholder="Buscar notas, questões favoritas ou coleções…"/></label>
+<div class="library-filter-row"><label><span>Matéria</span><select id="librarySubjectFilter"><option value="">Todas as matérias</option></select></label><label><span>Ordenação das notas</span><select id="librarySort"><option value="recent">Mais recentes</option><option value="oldest">Mais antigas</option></select></label><button class="text-button" type="button" data-action="clear-library-filters">Limpar filtros</button></div>
+</article>
+<div class="library-tabs" role="tablist" aria-label="Seções da Biblioteca">
+<button type="button" class="library-tab active" data-library-tab="notes" role="tab" aria-selected="true">Anotações</button>
+<button type="button" class="library-tab" data-library-tab="favorites" role="tab" aria-selected="false">Favoritas</button>
+<button type="button" class="library-tab" data-library-tab="collections" role="tab" aria-selected="false">Coleções</button>
+</div>
+<section class="library-tab-panel" id="library-notes-panel" role="tabpanel"><div class="library-panel-heading"><div><div class="eyebrow">SEU MATERIAL DE ESTUDO</div><h2>Anotações</h2></div><button class="text-button" data-action="new-note">＋ Criar nota</button></div><div class="note-list library-note-list" id="notesList"></div><div class="empty-inline" id="notesEmpty"><span class="empty-symbol">✎</span><b>Nenhuma anotação ainda</b><small>Guarde resumos, fórmulas, repertórios e dúvidas aqui.</small></div></section>
+<section class="library-tab-panel hidden" id="library-favorites-panel" role="tabpanel"><div class="library-panel-heading"><div><div class="eyebrow">SELEÇÃO PESSOAL</div><h2>Questões favoritas</h2></div><button class="button small primary" type="button" data-action="create-task-from-favorites">Criar atividade com favoritas</button></div><div class="compact-list" id="favoriteList"></div><div class="empty-inline" id="favoritesEmpty">Favorite questões no Banco para encontrá-las rapidamente aqui.</div></section>
+<section class="library-tab-panel hidden" id="library-collections-panel" role="tabpanel"><div class="library-panel-heading"><div><div class="eyebrow">ORGANIZAÇÃO POR OBJETIVO</div><h2>Suas coleções</h2></div><button class="button small primary" data-action="new-collection">＋ Criar coleção</button></div><div class="collection-list library-collection-list" id="collectionsList"></div><div class="empty-inline" id="collectionsEmpty">Crie coleções para agrupar questões por tema, revisão ou objetivo.</div></section>
 </section>
 <section class="page" data-page-id="settings" id="page-settings">
 <div class="page-heading"><div><div class="eyebrow">CONTROLE DO ACERVO</div><h1>Configurações</h1></div></div>
@@ -179,6 +196,6 @@
 </section>
 </div>
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
-<script src="./js/app.js?v=1.10.6" type="module"></script>
+<script src="./js/app.js?v=1.10.7" type="module"></script>
 </body>
 </html>
