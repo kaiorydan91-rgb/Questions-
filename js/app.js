@@ -1,7 +1,7 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.10.8';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.10.8';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.10.8';
-import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.10.8';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.13.0';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.13.0';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.13.0';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.13.0';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -609,7 +609,7 @@ function schemaV2QuestionIds(packageKeys = null) {
     : null;
   const ids = new Set();
   for (const record of state.data.imports || []) {
-    if (String(record.packageSchemaVersion || '') !== '2.0.0') continue;
+    if (!['2.0.0','3.0.0'].includes(String(record.packageSchemaVersion || ''))) continue;
     const recordKeys = [record.packageId, record.id].filter(Boolean).map(String);
     if (allowedKeys && !recordKeys.some(key => allowedKeys.has(key))) continue;
     for (const id of importRecordQuestionIds(record)) ids.add(String(id));
@@ -934,7 +934,7 @@ function renderEnemBuilder(availableQuestions = null) {
     ? 'A prova será montada somente com as áreas marcadas.'
     : missingLabels.length
       ? `Banco insuficiente: ${missingLabels.join(' · ')}`
-      : `Distribuição estratégica pronta · ${excludeSolved ? 'questões resolvidas excluídas' : 'questões resolvidas permitidas'}${state.activityFilters.schemaV2Only ? ' · somente schema 2.0.0' : ''}`;
+      : `Distribuição estratégica pronta · ${excludeSolved ? 'questões resolvidas excluídas' : 'questões resolvidas permitidas'}${state.activityFilters.schemaV2Only ? ' · somente schema 2.0.0/3.0.0' : ''}`;
   button.textContent = areas.length ? `Montar prova ENEM · ${targetCount} questões ↗` : 'Selecione as áreas';
   button.disabled = !areas.length || missing.length > 0 || languageMissing;
 }
@@ -1083,8 +1083,8 @@ function renderActivityBuilder() {
   const schemaIds = schemaEnabled ? schemaV2QuestionIds() : null;
   $('#eligibleHint').textContent = !available.length && schemaEnabled
     ? (!schemaIds.size
-      ? 'Nenhum pacote schema 2.0.0 foi identificado. Reimporte um pacote nesse formato para usar este filtro.'
-      : 'Nenhuma questão 2.0.0 corresponde aos filtros atuais ou aos critérios de texto-base.')
+      ? 'Nenhum pacote schema 2.0.0 ou 3.0.0 foi identificado. Reimporte um pacote estruturado para usar este filtro.'
+      : 'Nenhuma questão 2.0.0/3.0.0 corresponde aos filtros atuais ou aos critérios de texto-base.')
     : '';
   $('#createActivity').disabled = available.length === 0;
   $('#activityNoQuestions').classList.toggle('hidden', state.data.questions.length > 0);
@@ -1166,8 +1166,8 @@ function renderEligibleActivityCount() {
   const schemaIds = schemaEnabled ? schemaV2QuestionIds() : null;
   $('#eligibleHint').textContent = !available.length && schemaEnabled
     ? (!schemaIds.size
-      ? 'Nenhum pacote schema 2.0.0 foi identificado. Reimporte um pacote nesse formato para usar este filtro.'
-      : 'Nenhuma questão 2.0.0 corresponde aos filtros atuais ou aos critérios de texto-base.')
+      ? 'Nenhum pacote schema 2.0.0 ou 3.0.0 foi identificado. Reimporte um pacote estruturado para usar este filtro.'
+      : 'Nenhuma questão 2.0.0/3.0.0 corresponde aos filtros atuais ou aos critérios de texto-base.')
     : '';
   $('#createActivity').disabled = available.length === 0;
   renderEnemBuilder(available);
@@ -1480,10 +1480,233 @@ function renderChemicalFormula(value) {
 }
 function renderBlockTable(block) {
   const cell = item => { const value = typeof item === 'object' && item ? item : { text: item }; const tag = value.header ? 'th' : 'td'; return `<${tag}${Number(value.colSpan || value.colspan) > 1 ? ` colspan="${Math.min(20, Number(value.colSpan || value.colspan))}"` : ''}${Number(value.rowSpan || value.rowspan) > 1 ? ` rowspan="${Math.min(20, Number(value.rowSpan || value.rowspan))}"` : ''}>${richText(value.text ?? value.content ?? '')}</${tag}>`; };
-  const headRows = block.headerRows?.length ? block.headerRows : ((block.headers || []).length ? [block.headers] : []);
+  const rows = Array.isArray(block.rows) ? block.rows : [];
+  if (block.rows != null && !Array.isArray(block.rows)) return '<div class="q-missing-figure">A tabela possui linhas em formato inválido.</div>';
+  const headRows = Array.isArray(block.headerRows) && block.headerRows.length ? block.headerRows : (Array.isArray(block.headers) && block.headers.length ? [block.headers] : []);
+  if (rows.length > 300 || rows.some(row => !Array.isArray(row) || row.length > 30) || headRows.length > 5 || headRows.some(row => !Array.isArray(row) || row.length > 30)) return '<div class="q-missing-figure">A tabela ultrapassa os limites de linhas ou colunas.</div>';
   const headers = headRows.length ? `<thead>${headRows.map(row => `<tr>${row.map(item => cell({ ...(typeof item === 'object' ? item : { text: item }), header: true })).join('')}</tr>`).join('')}</thead>` : '';
-  const rows = (block.rows || []).map(row => `<tr>${row.map(cell).join('')}</tr>`).join('');
-  return `<figure class="question-table-block">${block.title ? `<figcaption class="table-title">${richText(block.title)}</figcaption>` : ''}<div class="question-table-scroll"><table class="question-table">${headers}<tbody>${rows}</tbody></table></div>${block.caption ? `<figcaption>${richText(block.caption)}</figcaption>` : ''}</figure>`;
+  const renderedRows = rows.map(row => `<tr>${row.map(cell).join('')}</tr>`).join('');
+  return `<figure class="question-table-block">${block.title ? `<figcaption class="table-title">${richText(block.title)}</figcaption>` : ''}<div class="question-table-scroll"><table class="question-table">${headers}<tbody>${renderedRows}</tbody></table></div>${block.caption ? `<figcaption>${richText(block.caption)}</figcaption>` : ''}</figure>`;
+}
+function svgText(value) { return escapeHTML(String(value ?? '')); }
+function safeSvgColor(value, fallback = '#7BA9D4') { const color=String(value||'').trim(); return /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i.test(color) ? color : fallback; }
+function svgFrame(content, label = 'Figura') {
+  return `<figure class="q-block q-native-figure" role="img" aria-label="${safeAttr(label)}"><svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg" focusable="false">${content}</svg></figure>`;
+}
+function svgNumber(value, fallback = 0, min = -10000, max = 10000) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+}
+function svgTick(value) {
+  const rounded = Math.abs(value) < 0.000001 ? 0 : Number(value.toFixed(3));
+  return String(rounded);
+}
+function renderNativeChart(block) {
+  const spec = block.spec || block;
+  const type = String(spec.chartType || spec.kind || block.chartType || 'bar').toLowerCase();
+  const supported = ['bar','column','line','area','scatter','pie','doughnut','donut'];
+  if (!supported.includes(type)) return `<div class="q-missing-figure">Tipo de gráfico não reconhecido: ${escapeHTML(type)}.</div>`;
+  const rawSeries = Array.isArray(spec.series) && spec.series.length
+    ? spec.series
+    : [{ name: spec.seriesName || '', data: Array.isArray(spec.data) ? spec.data : [] }];
+  const series = rawSeries.map((item, index) => ({
+    name: String(item?.name || item?.label || `Série ${index + 1}`),
+    data: Array.isArray(item?.data) ? item.data : []
+  }));
+  if (!series.some(item => item.data.length)) return '<div class="q-missing-figure">Gráfico sem dados.</div>';
+  if (series.length > 12 || series.reduce((total, item) => total + item.data.length, 0) > 5000) return '<div class="q-missing-figure">O gráfico ultrapassa os limites de séries ou pontos desta figura.</div>';
+  if (['pie','doughnut','donut'].includes(type) && series.length > 1) return '<div class="q-missing-figure">Gráficos circulares aceitam uma única série de dados.</div>';
+  const palette = ['#7BA9D4','#D99A64','#70B69A','#B18CCB','#D6BE68','#7CBFC4','#D17C94','#9EA7B4'];
+  const numericValues = [];
+  for (const item of series) for (const datum of item.data) {
+    const rawValue = datum && typeof datum === 'object' ? (datum.value ?? datum.y ?? datum[1]) : datum;
+    const value = Number(rawValue);
+    if (!Number.isFinite(value)) return '<div class="q-missing-figure">O gráfico contém valores numéricos inválidos.</div>';
+    numericValues.push(value);
+  }
+  const labels = (series[0].data || []).map((item, index) => String(item && typeof item === 'object' ? (item.label ?? item.x ?? index + 1) : index + 1));
+  const title = String(spec.title || block.title || 'Gráfico');
+  const legend = series.length > 1 || spec.showLegend === true
+    ? `<g font-size="10" fill="currentColor">${series.map((item,index)=>`<rect x="${88 + (index%3)*180}" y="${333 + Math.floor(index/3)*14}" width="9" height="9" rx="2" fill="${palette[index%palette.length]}"/><text x="${101 + (index%3)*180}" y="${341 + Math.floor(index/3)*14}">${svgText(item.name)}</text>`).join('')}</g>` : '';
+  if (['pie','doughnut','donut'].includes(type)) {
+    if (numericValues.some(value => value < 0)) return '<div class="q-missing-figure">Gráficos circulares não aceitam valores negativos.</div>';
+    const values = numericValues;
+    const total = values.reduce((sum,value)=>sum+value,0);
+    if (total <= 0) return '<div class="q-missing-figure">Os valores do gráfico circular precisam ser positivos.</div>';
+    let angle=-Math.PI/2, body=''; const cx=320, cy=180, r=122;
+    values.forEach((value,index)=>{
+      if (!value) return;
+      const next=angle+value/total*Math.PI*2, x1=cx+r*Math.cos(angle), y1=cy+r*Math.sin(angle), x2=cx+r*Math.cos(next), y2=cy+r*Math.sin(next), large=next-angle>Math.PI?1:0;
+      body+=`<path d="M${cx} ${cy}L${x1} ${y1}A${r} ${r} 0 ${large} 1 ${x2} ${y2}Z" fill="${palette[index%palette.length]}" stroke="#172638" stroke-width="2"/>`;
+      const mid=(angle+next)/2; if (value/total>=.045) body+=`<text x="${cx+r*.67*Math.cos(mid)}" y="${cy+r*.67*Math.sin(mid)}" text-anchor="middle" dominant-baseline="middle" fill="#14202D" font-size="12" font-weight="700">${(value/total*100).toFixed(0)}%</text>`;
+      angle=next;
+    });
+    if (type!=='pie') body+=`<circle cx="${cx}" cy="${cy}" r="57" fill="#172638"/><text x="${cx}" y="${cy+4}" text-anchor="middle" fill="#F2F6FA" font-size="13">${svgText(spec.centerLabel || 'Total')}</text>`;
+    const legendItems=series[0].data.map((item,index)=>`<g><rect x="${95+(index%3)*150}" y="${315+Math.floor(index/3)*17}" width="9" height="9" rx="2" fill="${palette[index%palette.length]}"/><text x="${108+(index%3)*150}" y="${324+Math.floor(index/3)*17}" fill="currentColor" font-size="10">${svgText(labels[index])}</text></g>`).join('');
+    return svgFrame(`<text x="320" y="20" text-anchor="middle" fill="currentColor" font-size="15" font-weight="600">${svgText(title)}</text>${body}${legendItems}`,title);
+  }
+  const yAxis=spec.yAxis||{};
+  const dataMin=Math.min(0,...numericValues), dataMax=Math.max(1,...numericValues);
+  const minValue=Number.isFinite(Number(yAxis.min))?Number(yAxis.min):dataMin;
+  const maxValue=Number.isFinite(Number(yAxis.max))?Number(yAxis.max):dataMax;
+  if (maxValue<=minValue) return '<div class="q-missing-figure">A escala vertical do gráfico é inválida.</div>';
+  const left=78,right=604,top=48,bottom=292,range=maxValue-minValue;
+  const yFor=value=>bottom-(value-minValue)/range*(bottom-top);
+  const zeroY=yFor(Math.min(maxValue,Math.max(minValue,0)));
+  let body=`<defs><clipPath id="chart-clip"><rect x="${left}" y="${top}" width="${right-left}" height="${bottom-top}"/></clipPath></defs>`;
+  for(let i=0;i<=5;i++){
+    const value=minValue+range*i/5, y=yFor(value);
+    body+=`<path d="M${left} ${y}H${right}" stroke="currentColor" opacity=".16"/><text x="${left-9}" y="${y+4}" text-anchor="end" fill="currentColor" opacity=".72" font-size="11">${svgTick(value)}</text>`;
+  }
+  body+=`<path d="M${left} ${top}V${bottom}H${right}" fill="none" stroke="currentColor" stroke-width="1.8"/>`;
+  const xTitle=String(spec.xAxisLabel || spec.xAxis?.label || '');
+  const yTitle=String(spec.yAxisLabel || yAxis.label || '');
+  if (type==='scatter') {
+    const points=series.flatMap((item,si)=>item.data.map(datum=>({
+      x:Number(Array.isArray(datum)?datum[0]:datum?.x),
+      y:Number(Array.isArray(datum)?datum[1]:(datum?.y??datum?.value)),
+      si,
+      label:String(Array.isArray(datum)?'':(datum?.label??''))
+    })));
+    if(points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y))) return '<div class="q-missing-figure">O gráfico de dispersão exige valores numéricos em x e y.</div>';
+    const xAxis=spec.xAxis||{};
+    let xmin=Number.isFinite(Number(xAxis.min))?Number(xAxis.min):Math.min(...points.map(p=>p.x));
+    let xmax=Number.isFinite(Number(xAxis.max))?Number(xAxis.max):Math.max(...points.map(p=>p.x));
+    if (xmax === xmin && xAxis.min == null && xAxis.max == null) { xmin -= 1; xmax += 1; }
+    if(xmax<=xmin) return '<div class="q-missing-figure">A escala horizontal do gráfico de dispersão é inválida.</div>';
+    const X=x=>left+(x-xmin)/(xmax-xmin)*(right-left);
+    body+=`<g clip-path="url(#chart-clip)">${points.map(p=>`<circle cx="${X(p.x)}" cy="${yFor(p.y)}" r="5" fill="${palette[p.si%palette.length]}"/>`).join('')}</g>`;
+    for(let i=0;i<=5;i++){const x=xmin+(xmax-xmin)*i/5;body+=`<text x="${X(x)}" y="${bottom+17}" text-anchor="middle" fill="currentColor" font-size="10">${svgTick(x)}</text>`;}
+  } else if (type==='line' || type==='area') {
+    const count=Math.max(...series.map(item=>item.data.length));
+    if(count>0){
+      const step=(right-left)/Math.max(1,count-1);
+      body+=`<g clip-path="url(#chart-clip)">`;
+      series.forEach((item,si)=>{
+        const points=item.data.map((datum,i)=>({x:left+i*step,y:yFor(Number(datum && typeof datum === 'object' ? (datum.value??datum.y??datum[1]) : datum))}));
+        const d=points.map((p,i)=>`${i?'L':'M'}${p.x} ${p.y}`).join(' ');
+        if(type==='area'&&points.length>1) body+=`<path d="${d} L${points.at(-1).x} ${zeroY} L${points[0].x} ${zeroY}Z" fill="${palette[si%palette.length]}" opacity=".14"/>`;
+        body+=`<path d="${d}" fill="none" stroke="${palette[si%palette.length]}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+        if(spec.showPoints!==false) body+=points.map(p=>`<circle cx="${p.x}" cy="${p.y}" r="4" fill="${palette[si%palette.length]}"/>`).join('');
+      });
+      body+='</g>';
+      labels.forEach((label,i)=>{const x=left+i*step;body+=`<text x="${x}" y="${bottom+17}" text-anchor="middle" fill="currentColor" font-size="10">${svgText(label)}</text>`;});
+    }
+  } else {
+    const count=Math.max(...series.map(item=>item.data.length));
+    const groupWidth=(right-left)/Math.max(1,count), seriesCount=series.length, barWidth=Math.min(48,groupWidth*.78/seriesCount);
+    body+=`<g clip-path="url(#chart-clip)">`;
+    series.forEach((item,si)=>item.data.forEach((datum,i)=>{
+      const value=Number(datum && typeof datum === 'object' ? (datum.value??datum.y??datum[1]) : datum), center=left+groupWidth*(i+.5), x=center-(seriesCount*barWidth)/2+si*barWidth, valueY=yFor(value), y=Math.min(zeroY,valueY), h=Math.max(1,Math.abs(zeroY-valueY));
+      body+=`<rect x="${x}" y="${y}" width="${barWidth-2}" height="${h}" rx="3" fill="${palette[si%palette.length]}"/>`;
+      if(spec.showValues!==false) body+=`<text x="${x+(barWidth-2)/2}" y="${value>=0?Math.max(top+11,y-5):Math.min(bottom-1,y+h+12)}" text-anchor="middle" fill="currentColor" font-size="10">${svgTick(value)}</text>`;
+    }));
+    body+='</g>';
+    labels.forEach((label,i)=>{const x=left+groupWidth*(i+.5);body+=`<text x="${x}" y="${bottom+17}" text-anchor="middle" fill="currentColor" font-size="10">${svgText(label)}</text>`;});
+  }
+  if (xTitle) body+=`<text x="340" y="${xTitle?323:350}" text-anchor="middle" fill="currentColor" font-size="11">${svgText(xTitle)}</text>`;
+  if (yTitle) body+=`<text x="16" y="175" transform="rotate(-90 16 175)" text-anchor="middle" fill="currentColor" font-size="11">${svgText(yTitle)}</text>`;
+  return svgFrame(`<text x="340" y="22" text-anchor="middle" fill="currentColor" font-size="15" font-weight="600">${svgText(title)}</text>${body}${legend}`,title);
+}
+function renderNativePlot(block) {
+  const spec=block.spec||block, xAxis=spec.xAxis||{}, yAxis=spec.yAxis||{};
+  const xmin=svgNumber(xAxis.min,0), xmax=svgNumber(xAxis.max,10), ymin=svgNumber(yAxis.min,0), ymax=svgNumber(yAxis.max,10);
+  if (![xmin,xmax,ymin,ymax].every(Number.isFinite)||xmax<=xmin||ymax<=ymin) return '<div class="q-missing-figure">Escalas inválidas no gráfico cartesiano.</div>';
+  const left=78,right=598,top=48,bottom=300, X=x=>left+(Number(x)-xmin)/(xmax-xmin)*(right-left), Y=y=>bottom-(Number(y)-ymin)/(ymax-ymin)*(bottom-top);
+  const gridSteps=Math.min(20,Math.max(2,Math.round(svgNumber(spec.gridSteps,10,2,20))));
+  let body=`<defs><clipPath id="plot-clip"><rect x="${left}" y="${top}" width="${right-left}" height="${bottom-top}"/></clipPath></defs>`;
+  if(spec.grid!==false){for(let i=0;i<=gridSteps;i++){const x=left+i*(right-left)/gridSteps,y=top+i*(bottom-top)/gridSteps;body+=`<path d="M${x} ${top}V${bottom} M${left} ${y}H${right}" stroke="currentColor" opacity=".15"/>`;}}
+  const axisX=xmin<=0&&xmax>=0?X(0):left, axisY=ymin<=0&&ymax>=0?Y(0):bottom;
+  body+=`<path d="M${axisX} ${top}V${bottom} M${left} ${axisY}H${right}" fill="none" stroke="currentColor" stroke-width="2"/>`;
+  for(let i=0;i<=gridSteps;i++){
+    const xv=xmin+(xmax-xmin)*i/gridSteps, yv=ymin+(ymax-ymin)*i/gridSteps;
+    body+=`<text x="${left+i*(right-left)/gridSteps}" y="${Math.min(322,axisY+16)}" text-anchor="middle" fill="currentColor" opacity=".72" font-size="9">${svgTick(xv)}</text><text x="${left-8}" y="${Y(yv)+3}" text-anchor="end" fill="currentColor" opacity=".72" font-size="9">${svgTick(yv)}</text>`;
+  }
+  const series=Array.isArray(spec.series)?spec.series:[];
+  if(series.length>12 || series.reduce((total,item)=>total+(Array.isArray(item?.points)?item.points.length:0),0)>5000 || series.some(item=>(Array.isArray(item?.coefficients)&&item.coefficients.length>12)||(Array.isArray(item?.function?.coefficients)&&item.function.coefficients.length>12))) return '<div class="q-missing-figure">O gráfico cartesiano ultrapassa os limites de séries, pontos ou coeficientes desta figura.</div>';
+  const palette=['#7BA9D4','#D99A64','#70B69A','#B18CCB','#D6BE68','#7CBFC4','#D17C94'];
+  const paths=[];
+  series.filter(item=>item&&typeof item==='object').forEach((item,index)=>{
+    let points=[];
+    if(Array.isArray(item.points)) points=item.points.filter(p=>Array.isArray(p)&&p.length>=2&&p.every(v=>Number.isFinite(Number(v)))).map(p=>[Number(p[0]),Number(p[1])]);
+    const polynomial = Array.isArray(item.coefficients) ? item.coefficients : (item.function?.type==='polynomial' && Array.isArray(item.function.coefficients) ? item.function.coefficients : null);
+    if(polynomial?.length && polynomial.every(value=>Number.isFinite(Number(value)))){
+      const domain=Array.isArray(item.function?.domain)?item.function.domain:(Array.isArray(item.domain)?item.domain:[xmin,xmax]);
+      const from=svgNumber(domain[0],xmin), to=svgNumber(domain[1],xmax);
+      if(to>from){const samples=Math.min(240,Math.max(20,Math.round(svgNumber(item.samples,120,20,240))));points=[];for(let i=0;i<=samples;i++){const x=from+(to-from)*i/samples;let y=0;for(const coefficient of polynomial)y=y*x+Number(coefficient);if(Number.isFinite(y))points.push([x,y]);}}
+    }
+    if(points.length){
+      const color=safeSvgColor(item.color,palette[index%palette.length]); const width=svgNumber(item.width,3,1,7);
+      const d=points.map((p,i)=>`${i?'L':'M'}${X(p[0])} ${Y(p[1])}`).join(' ');
+      body+=`<g clip-path="url(#plot-clip)"><path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if(spec.showPoints) body+=points.filter((_p,i)=>points.length<=40||i%(Math.ceil(points.length/40))===0).map(p=>`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${color}"/>`).join('');
+      body+='</g>';
+      if(item.name) paths.push({name:String(item.name),color});
+    }
+  });
+  if(paths.length) body+=`<g font-size="10" fill="currentColor">${paths.slice(0,5).map((item,index)=>`<path d="M${95+index*105} 340h14" stroke="${item.color}" stroke-width="3"/><text x="${113+index*105}" y="344">${svgText(item.name)}</text>`).join('')}</g>`;
+  body+=`<text x="338" y="357" text-anchor="middle" fill="currentColor" font-size="12">${svgText(xAxis.label||'x')}${xAxis.unit?' ('+svgText(xAxis.unit)+')':''}</text><text x="17" y="175" transform="rotate(-90 17 175)" text-anchor="middle" fill="currentColor" font-size="12">${svgText(yAxis.label||'y')}${yAxis.unit?' ('+svgText(yAxis.unit)+')':''}</text>`;
+  return svgFrame(`<text x="338" y="20" text-anchor="middle" fill="currentColor" font-size="15" font-weight="600">${svgText(spec.title||'Gráfico cartesiano')}</text>${body}`,spec.title||'Gráfico cartesiano');
+}
+function renderNativeGeometry(block) {
+  const spec=block.spec||block; let body='';
+  const shapes=(Array.isArray(spec.shapes)?spec.shapes:[]).filter(item=>item&&typeof item==='object');
+  const geometryPoints=shapes.reduce((total,shape)=>total+(shape.type==='polygon'&&Array.isArray(shape.points)?shape.points.length:0),0);
+  if(shapes.length>200 || geometryPoints>5000 || shapes.some(shape=>shape.type==='polygon'&&Array.isArray(shape.points)&&shape.points.length>500)) return '<div class="q-missing-figure">A figura geométrica ultrapassa os limites de formas ou pontos.</div>';
+  for(const shape of shapes){
+    const color=safeSvgColor(shape.color), fill=safeSvgColor(shape.fill,'none'), strokeWidth=svgNumber(shape.strokeWidth,3,1,8);
+    if(shape.type==='circle') body+=`<circle cx="${svgNumber(shape.cx,320)}" cy="${svgNumber(shape.cy,180)}" r="${svgNumber(shape.r,0,0,1000)}" fill="${fill}" stroke="${color}" stroke-width="${strokeWidth}"/>`;
+    else if(shape.type==='ellipse') body+=`<ellipse cx="${svgNumber(shape.cx,320)}" cy="${svgNumber(shape.cy,180)}" rx="${svgNumber(shape.rx,60,0,1000)}" ry="${svgNumber(shape.ry,35,0,1000)}" fill="${fill}" stroke="${color}" stroke-width="${strokeWidth}"/>`;
+    else if(shape.type==='rect') body+=`<rect x="${svgNumber(shape.x,100)}" y="${svgNumber(shape.y,100)}" width="${svgNumber(shape.width,120,0,1000)}" height="${svgNumber(shape.height,80,0,1000)}" rx="${svgNumber(shape.radius,0,0,100)}" fill="${fill}" stroke="${color}" stroke-width="${strokeWidth}"/>`;
+    else if(shape.type==='polygon'&&Array.isArray(shape.points)) body+=`<polygon points="${shape.points.filter(p=>Array.isArray(p)&&p.length>=2&&p.every(v=>Number.isFinite(Number(v)))).map(p=>`${svgNumber(p[0])},${svgNumber(p[1])}`).join(' ')}" fill="${fill}" stroke="${color}" stroke-width="${strokeWidth}"/>`;
+    else if(shape.type==='line'&&Array.isArray(shape.from)&&Array.isArray(shape.to)) body+=`<line x1="${svgNumber(shape.from[0])}" y1="${svgNumber(shape.from[1])}" x2="${svgNumber(shape.to[0])}" y2="${svgNumber(shape.to[1])}" stroke="${color}" stroke-width="${strokeWidth}"/>`;
+  }
+  const labels=Array.isArray(spec.labels)?spec.labels.filter(item=>item&&typeof item==='object'):[];
+  if(labels.length>200) return '<div class="q-missing-figure">A figura geométrica ultrapassa o limite de rótulos.</div>';
+  for(const label of labels) body+=`<text x="${svgNumber(label.x)}" y="${svgNumber(label.y)}" fill="${safeSvgColor(label.color,'currentColor')}" font-size="${svgNumber(label.size,15,9,28)}" text-anchor="${['start','middle','end'].includes(label.anchor)?label.anchor:'start'}">${svgText(label.text)}</text>`;
+  return svgFrame(`<text x="320" y="20" text-anchor="middle" fill="currentColor" font-size="15" font-weight="600">${svgText(spec.title||'Figura geométrica')}</text>${body}`,spec.title||'Figura geométrica');
+}
+function renderNativeDiagram(block) {
+  const spec=block.spec||block, nodes=(Array.isArray(spec.nodes)?spec.nodes:[]).filter(item=>item&&typeof item==='object'), edges=(Array.isArray(spec.edges)?spec.edges:[]).filter(item=>item&&typeof item==='object'); let body='';
+  if(nodes.length>200 || edges.length>500) return '<div class="q-missing-figure">O diagrama ultrapassa os limites de nós ou conexões.</div>'; 
+  body+='<defs><marker id="diagram-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="currentColor"/></marker></defs>';
+  for(const edge of edges){
+    const a=nodes.find(n=>n.id===edge.from),b=nodes.find(n=>n.id===edge.to); if(!a||!b)continue;
+    const x1=svgNumber(a.x),y1=svgNumber(a.y),x2=svgNumber(b.x),y2=svgNumber(b.y),color=safeSvgColor(edge.color,'currentColor');
+    body+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${svgNumber(edge.width,2.5,1,7)}" ${edge.directed?'marker-end="url(#diagram-arrow)"':''}/>`;
+    if(edge.label) body+=`<text x="${(x1+x2)/2}" y="${(y1+y2)/2-7}" text-anchor="middle" fill="currentColor" font-size="11">${svgText(edge.label)}</text>`;
+  }
+  for(const node of nodes){
+    const x=svgNumber(node.x),y=svgNumber(node.y),label=svgText(node.label||node.id||''),shape=node.shape||'rect';
+    if(shape==='circle') body+=`<circle cx="${x}" cy="${y}" r="${svgNumber(node.radius,30,10,80)}" fill="${safeSvgColor(node.fill,'#263D55')}" stroke="${safeSvgColor(node.color,'#7BA9D4')}" stroke-width="2"/>`;
+    else body+=`<rect x="${x-svgNumber(node.width,110,45,220)/2}" y="${y-svgNumber(node.height,46,30,120)/2}" width="${svgNumber(node.width,110,45,220)}" height="${svgNumber(node.height,46,30,120)}" rx="9" fill="${safeSvgColor(node.fill,'#263D55')}" stroke="${safeSvgColor(node.color,'#7BA9D4')}" stroke-width="2"/>`;
+    body+=`<text x="${x}" y="${y+4}" text-anchor="middle" fill="#F2F6FA" font-size="${svgNumber(node.fontSize,12,8,18)}">${label}</text>`;
+  }
+  return svgFrame(`<text x="320" y="20" text-anchor="middle" fill="currentColor" font-size="15" font-weight="600">${svgText(spec.title||'Diagrama')}</text>${body}`,spec.title||'Diagrama');
+}
+function renderLegacyFigure(question, block) { const ref=String(block.assetId??block.imageId??''); const image=(question.images||[]).find(item=>item.assetId===ref); return image ? `<div class="q-block q-inline-figure">${renderSingleImage(question,image)}</div>` : `<div class="q-block q-missing-figure">Imagem não vinculada: ${escapeHTML(ref||block.alt||'sem identificador')}</div>`; }
+function renderNativeChemistry(block) {
+  const spec=block.spec||block, atoms=(Array.isArray(spec.atoms)?spec.atoms:[]).filter(item=>item&&typeof item==='object'), bonds=(Array.isArray(spec.bonds)?spec.bonds:[]).filter(item=>item&&typeof item==='object'); let body='';
+  if(atoms.length>200 || bonds.length>500) return '<div class="q-missing-figure">A estrutura química ultrapassa os limites de átomos ou ligações.</div>'; 
+  const atomById=new Map(atoms.map(atom=>[String(atom.id),atom]));
+  for(const bond of bonds){
+    const a=atomById.get(String(bond.from)),b=atomById.get(String(bond.to)); if(!a||!b)continue;
+    const x1=svgNumber(a.x),y1=svgNumber(a.y),x2=svgNumber(b.x),y2=svgNumber(b.y),order=Math.min(3,Math.max(1,Math.round(svgNumber(bond.order,1,1,3))));
+    const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1,ox=-dy/len*5,oy=dx/len*5;
+    for(let i=0;i<order;i++){const shift=(i-(order-1)/2)*5;body+=`<line x1="${x1+ox*shift/5}" y1="${y1+oy*shift/5}" x2="${x2+ox*shift/5}" y2="${y2+oy*shift/5}" stroke="currentColor" stroke-width="2.5"/>`;}
+  }
+  for(const atom of atoms){
+    const element=String(atom.element||'C').slice(0,3),x=svgNumber(atom.x),y=svgNumber(atom.y),r=svgNumber(atom.radius,17,10,28);
+    const color=safeSvgColor(atom.color,element==='O'?'#E58B8B':element==='N'?'#82A9E8':element==='S'?'#E5C66E':element==='Cl'?'#73B987':'#F2F6FA');
+    body+=`<circle cx="${x}" cy="${y}" r="${r}" fill="#172638" stroke="currentColor" stroke-opacity=".22"/><text x="${x}" y="${y+6}" text-anchor="middle" fill="${color}" font-size="${svgNumber(atom.fontSize,17,10,24)}" font-weight="700">${svgText(element)}</text>`;
+    if(atom.charge)body+=`<text x="${x+r*.65}" y="${y-r*.62}" fill="currentColor" font-size="11">${svgText(atom.charge)}</text>`;
+    if(atom.label)body+=`<text x="${x}" y="${y+r+13}" text-anchor="middle" fill="currentColor" font-size="10">${svgText(atom.label)}</text>`;
+  }
+  return svgFrame(`<text x="320" y="20" text-anchor="middle" fill="currentColor" font-size="15" font-weight="600">${svgText(spec.title||'Estrutura química')}</text>${body}`,spec.title||'Estrutura química');
+}
+function normalizeLocalContentBlocks(blocks) {
+  if (!Array.isArray(blocks)) throw new Error('Cada alternativa precisa conter uma lista de blocos.');
+  return blocks.map((block,index) => { if (!block || typeof block !== 'object' || Array.isArray(block)) throw new Error('Cada bloco precisa ser um objeto.'); const type=String(block.type||'paragraph').toLowerCase(); if (!['paragraph','heading','quote','poem','list','formula','chemistry','table','image','chart','plot','geometry','diagram','divider','code','callout'].includes(type)) throw new Error(`Tipo de bloco não suportado: ${type}`); if (['chart','plot','geometry','diagram','chemistry'].includes(type) && block.spec != null && (typeof block.spec !== 'object' || Array.isArray(block.spec))) throw new Error('A especificação da figura precisa ser um objeto.'); return { ...block, id:String(block.id||`alt-${index+1}`), type }; });
 }
 function renderContentBlocks(question, blocks = []) {
   return (blocks || []).map((block, index) => {
@@ -1502,9 +1725,22 @@ function renderContentBlocks(question, blocks = []) {
     else if (type === 'poem') html = `<div class="q-block q-poem${align}" data-block-id="${id}">${(block.stanzas || []).map(stanza => `<p class="q-stanza">${stanza.map(verse => `<span>${richText(verse)}</span>`).join('')}</p>`).join('')}</div>`;
     else if (type === 'list') { const tag = block.ordered || block.listType === 'ordered' || block.listType === 'numbered' ? 'ol' : 'ul'; html = `<${tag} class="q-block q-list" data-block-id="${id}">${(block.items || []).map(item => `<li>${richText(item.text ?? '')}${item.children?.length ? renderContentBlocks(question, item.children) : ''}</li>`).join('')}</${tag}>`; }
     else if (type === 'formula') { const mathml = block.mathml ? safeMathML(block.mathml) : ''; const formula = mathml || `<span class="math-readable">${readableLatex(block.latex ?? block.expression ?? text)}</span>`; html = `<div class="q-block q-formula" data-block-id="${id}">${block.label ? `<small>${escapeHTML(block.label)}</small>` : ''}<div class="q-formula-content">${formula}</div></div>`; }
-    else if (type === 'chemistry') html = `<div class="q-block q-chemistry" data-block-id="${id}">${block.label ? `<small>${escapeHTML(block.label)}</small>` : ''}<div>${block.mathml ? (safeMathML(block.mathml) || renderChemicalFormula(block.formula ?? text)) : renderChemicalFormula(block.formula ?? text)}</div></div>`;
+    else if (type === 'chemistry') {
+      if (block.spec?.atoms) html = renderNativeChemistry(block);
+      else {
+        const chemistrySpec = block.spec && typeof block.spec === 'object' ? block.spec : {};
+        const formula = block.formula ?? chemistrySpec.formula ?? text;
+        const mathml = block.mathml ?? chemistrySpec.mathml;
+        const label = block.label ?? chemistrySpec.label;
+        html = `<div class="q-block q-chemistry" data-block-id="${id}">${label ? `<small>${escapeHTML(label)}</small>` : ''}<div>${mathml ? (safeMathML(mathml) || renderChemicalFormula(formula)) : renderChemicalFormula(formula)}</div></div>`;
+      }
+    }
     else if (type === 'table') html = renderBlockTable(block);
-    else if (type === 'image' || type === 'diagram' || type === 'chart') {
+    else if (type === 'chart') html = block.assetId || block.imageId ? renderLegacyFigure(question, block) : renderNativeChart(block);
+    else if (type === 'plot') html = renderNativePlot(block);
+    else if (type === 'geometry') html = renderNativeGeometry(block);
+    else if (type === 'diagram') html = block.assetId || block.imageId ? renderLegacyFigure(question, block) : renderNativeDiagram(block);
+    else if (type === 'image') {
       const ref = String(block.assetId ?? block.imageId ?? '');
       const image = (question.images || []).find(item => item.assetId === ref);
       // The position selector can move a legacy image block to a precise point in the flow.
@@ -1555,7 +1791,7 @@ function renderOptionContent(question, key, value) {
   const blocks = question.alternativeContent?.[letter] || [];
   const blockImageIds = collectBlockImageAssetIds(blocks);
   const attachedImages = (question.images || []).some(image => optionImageLetter(image.position) === letter);
-  const hasVisual = blockImageIds.size > 0 || attachedImages;
+  const hasVisual = blocks.length > 0 || blockImageIds.size > 0 || attachedImages;
   const rawText = String(value ?? '');
   const displayText = hasVisual
     ? rawText.replace(/^\s*(?:imagem|figura)\s+da\s+alternativa\s+[A-Z]\s*(?:\([^)]*\))?\.?\s*$/i, '')
@@ -1567,7 +1803,7 @@ function renderOptionContent(question, key, value) {
 function getAlternativeAnswerLabel(question, key) {
   const letter = String(key || '').trim().toUpperCase();
   const hasVisual = (question.images || []).some(image => optionImageLetter(image.position) === letter) ||
-    collectBlockImageAssetIds(question.alternativeContent?.[letter] || []).size > 0;
+    (question.alternativeContent?.[letter] || []).length > 0 || collectBlockImageAssetIds(question.alternativeContent?.[letter] || []).size > 0;
   const plain = String(question.alternatives?.[key] ?? '').trim();
   const readablePlain = hasVisual
     ? plain.replace(/^\s*(?:imagem|figura)\s+da\s+alternativa\s+[A-Z]\s*(?:\([^)]*\))?\.?\s*$/i, '').trim()
@@ -1671,6 +1907,7 @@ function updateNavigationAnswer(questionId) {
   }
   button.classList.toggle('answered', responseIsComplete(question, answer?.response));
   button.classList.toggle('correct-result', Boolean(answer?.correctionReleased && answer?.isCorrect === true));
+  button.classList.toggle('wrong-result', Boolean(answer?.correctionReleased && answer?.isCorrect === false));
   button.classList.toggle('review-mark', Boolean(answer?.markedForReview));
 }
 function keepNavigationItemVisible(button, behavior = 'smooth') {
@@ -1824,7 +2061,7 @@ async function renderSession() {
   const numberGridHtml = displayQuestions.map((q,index) => {
     const answer = state.activityAnswers.get(q.id);
     const navAnswer = navigationResponseLabel(q, answer?.response);
-    return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
+    return `<button class="exam-number ${answerCount(q.id) ? 'answered' : ''} ${answer?.correctionReleased && answer?.isCorrect === true ? 'correct-result' : ''} ${answer?.correctionReleased && answer?.isCorrect === false ? 'wrong-result' : ''} ${answer?.markedForReview ? 'review-mark' : ''}" data-jump="${safeAttr(q.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
   }).join('');
   const initialMarkedCount = markedQuestionCount(activity);
   const html = `<div class="exam-shell"><div class="exam-top"><div><div class="eyebrow">ATIVIDADE EM ANDAMENTO</div><div class="activity-title-line"><div class="exam-title">${escapeHTML(activity.title || 'Atividade sem título')}</div><button class="icon-action activity-rename-button" type="button" data-action="edit-activity-title" data-id="${safeAttr(activity.id)}" title="Renomear atividade" aria-label="Renomear atividade">✎</button></div><div class="exam-meta">${displayQuestions.length} questões${examMeta} · Salvamento automático local</div></div><div class="exam-meta" id="activityTimerDisplay">${config.timerEnabled ? '⏱ 00:00' : 'Sem cronômetro'}</div></div><div class="exam-progress"><i id="examProgressBar" style="width:${displayQuestions.length ? answered / displayQuestions.length * 100 : 0}%"></i></div><div class="exam-layout"><div class="exam-questions">${cardsHtml}</div><aside class="exam-side"><section class="glass-card exam-nav-panel"><div class="exam-nav-heading"><h3>Navegação</h3><span class="exam-marked-count ${initialMarkedCount ? 'has-marks' : ''}" id="examMarkedCount" aria-live="polite" aria-label="${initialMarkedCount} questão(ões) marcada(s) para revisar">${initialMarkedCount}</span></div><div class="exam-number-grid" id="examNumberGrid">${numberGridHtml}</div></section><section class="glass-card exam-actions-panel"><button class="button primary" data-action="finish-activity">Entregar atividade</button><button class="button secondary" data-action="exit-activity">Salvar e sair</button><button class="button danger" data-action="discard-activity">Descartar e criar outra</button></section></aside></div><div class="exam-bottom"><span class="exam-meta" id="examAnsweredCount">${answered} de ${displayQuestions.length} respondidas</span><button class="text-button" data-action="finish-activity">Entregar atividade ↗</button></div></div>`;
@@ -1954,7 +2191,7 @@ async function autoCorrectIntervalAnswers({ silent = false } = {}) {
 }
 async function setConfidence(questionId, confidence) {
   if (!state.currentActivity) return;
-  const old = state.activityAnswers.get(questionId) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
+  const old = state.activityAnswers.get(questionId) || answerById(`${state.currentActivity.id}::${questionId}`) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
   if (answerIsLocked(old, normalizeActivityConfig(state.currentActivity?.config || {}))) return;
   const next = { ...old, confidence, updatedAt: nowISO() };
   await putRecord(state.db, 'answers', next);
@@ -1968,14 +2205,15 @@ async function setConfidence(questionId, confidence) {
 }
 
 function markedQuestionCount(activity = state.currentActivity) {
-  if (!Array.isArray(activity?.questionIds) || !activity.questionIds.length) return 0;
-  let count = 0;
-  for (const id of activity.questionIds) {
-    const cached = state.activityAnswers.get(id);
-    const stored = cached?.activityId === activity.id ? cached : answerById(`${activity.id}::${id}`);
-    if (stored?.activityId === activity.id && stored.markedForReview) count++;
+  if (!activity?.id || !Array.isArray(activity.questionIds)) return 0;
+  const byQuestion = new Map();
+  for (const answer of state.data.answers || []) {
+    if (answer.activityId === activity.id) byQuestion.set(String(answer.questionId), answer);
   }
-  return count;
+  for (const [questionId, answer] of state.activityAnswers || []) {
+    if (answer?.activityId === activity.id) byQuestion.set(String(questionId), answer);
+  }
+  return activity.questionIds.reduce((count, id) => count + (byQuestion.get(String(id))?.markedForReview === true ? 1 : 0), 0);
 }
 function updateMarkedQuestionCounter() {
   const counter = $('#examMarkedCount');
@@ -1987,7 +2225,7 @@ function updateMarkedQuestionCounter() {
 }
 async function toggleReviewMark(questionId) {
   if (!state.currentActivity) return;
-  const old = state.activityAnswers.get(questionId) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
+  const old = state.activityAnswers.get(questionId) || answerById(`${state.currentActivity.id}::${questionId}`) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
   const next = { ...old, markedForReview: !old.markedForReview, updatedAt: nowISO() };
   await putRecord(state.db, 'answers', next);
   syncAnswerCache(next);
@@ -2110,7 +2348,7 @@ async function renderResult(activity) {
   const resultNavHtml = questions.map((question,index) => {
     const answer = state.activityAnswers.get(question.id) || {};
     const navAnswer = navigationResponseLabel(question, answer.response);
-    return `<button class="exam-number ${responseIsComplete(question, answer.response) ? 'answered' : ''} ${answer.markedForReview ? 'review-mark' : ''} ${answer.isCorrect === true ? 'correct-result' : ''}" data-jump="${safeAttr(question.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
+    return `<button class="exam-number ${responseIsComplete(question, answer.response) ? 'answered' : ''} ${answer.markedForReview ? 'review-mark' : ''} ${answer.correctionReleased && answer.isCorrect === true ? 'correct-result' : ''} ${answer.correctionReleased && answer.isCorrect === false ? 'wrong-result' : ''}" data-jump="${safeAttr(question.id)}" type="button" aria-label="Questão ${index + 1}${navAnswer ? `, resposta marcada ${safeAttr(navAnswer)}` : ''}"><span class="exam-number-index">${index + 1}</span>${navAnswer ? `<span class="exam-number-answer">${escapeHTML(navAnswer)}</span>` : ''}</button>`;
   }).join('');
   const resultMarkedCount = markedQuestionCount(activity);
   const renderedResultTextBases = new Set();
@@ -2837,10 +3075,10 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.10.8</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.13.0</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
   <label class="check-row package-enem-toggle"><input id="packageTaskEnemToggle" type="checkbox"/><span><b>Criar como prova do ENEM</b></span></label>
-  <label class="schema-filter-compact"><input id="packageTaskSchemaV2Only" type="checkbox"/><span>Limitar aos pacotes schema 2.0.0</span><small>Filtro opcional</small></label>
+  <label class="schema-filter-compact"><input id="packageTaskSchemaV2Only" type="checkbox"/><span>Limitar aos pacotes schema 2.0.0 e 3.0.0</span><small>Filtro opcional</small></label>
   <small class="schema-filter-hint hidden" id="packageTaskSchemaHint"></small>
   <section class="package-enem-panel hidden" id="packageTaskEnemPanel"><div class="task-builder-section-title"><div><b>Áreas da prova</b><small>Selecione ao menos uma área disponível neste pacote.</small></div></div><div class="package-enem-area-grid" id="packageTaskEnemAreas"></div>
   <div class="enem-preferences-grid package-enem-preferences">
@@ -2914,7 +3152,7 @@ function renderImportTaskBuilder() {
     const noSchemaMatches = draft.schemaV2Only && schemaCandidates.length === 0;
     schemaHint.classList.toggle('hidden', !noSchemaMatches);
     schemaHint.textContent = noSchemaMatches
-      ? 'Este pacote não possui questões identificadas como schema 2.0.0. Reimporte a versão 2.0.0 do pacote para habilitar o filtro.'
+      ? 'Este pacote não possui questões identificadas como schema 2.0.0 ou 3.0.0. Reimporte um pacote estruturado para habilitar o filtro.'
       : '';
   }
   $('#packageTaskEnemPanel').classList.toggle('hidden', !enemMode);
@@ -3061,7 +3299,7 @@ function renderPendingTasks() {
 }
 async function createPendingTaskFromIds(ids,title,source={type:'manual'}, config=null) {
   const filteredIds = applyActivitySchemaFilter(ids, config);
-  const validIds=orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if(!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0 para esta tarefa.' : 'Nenhuma questão disponível para criar a tarefa.');
+  const validIds=orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if(!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0/3.0.0 para esta tarefa.' : 'Nenhuma questão disponível para criar a tarefa.');
   let taskId = makeId('activity');
   while (await getOne(state.db, 'activities', taskId)) taskId = makeId('activity');
   const task={id:taskId,title:String(title||'Tarefa').trim().slice(0,100)||'Tarefa',questionIds:validIds,status:'pending',createdAt:nowISO(),source,config:normalizeActivityConfig(config || activityConfigFromBuilder('saved-task')),schemaVersion:1};
@@ -3256,7 +3494,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.10.8', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.13.0', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3366,7 +3604,7 @@ function editImportQuestion(id) {
   const alternatives = JSON.stringify(q.alternatives || {}, null, 2);
   const bodyImageUpload = `<section class="import-image-editor"><div><b>Anexar imagens ao enunciado/comando</b></div><label class="field-label">Posição da nova imagem<select data-new-image-position>${positionChoices.map(item => `<option value="${safeAttr(item.value)}">${escapeHTML(item.label)}</option>`).join('')}</select></label><label class="option-image-upload"><span><b>Adicionar imagens à posição escolhida</b><small>PNG, JPEG, WebP, GIF ou SVG · até 20 MB por arquivo</small></span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" multiple data-add-question-images data-question-id="${safeAttr(q.id)}"></label></section>`;
   const statements = (q.statements || []).map(item => item.text).join('\n');
-  openModal(`Revisar ${q.id}`, `<form id="editImportForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${questionArea(q)===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${questionSubject(q)===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Texto corrido complementar (opcional)<textarea name="statement">${escapeHTML(q.statement)}</textarea></label>${q.type === 'multiple_choice' ? `<label>Alternativas em JSON<textarea name="alternatives" spellcheck="false">${escapeHTML(alternatives)}</textarea></label>` : ''}${q.type === 'assertion_set' ? `<label>Afirmações (uma por linha)<textarea name="statements">${escapeHTML(statements)}</textarea></label>` : ''}<label>Gabarito${q.type === 'assertion_set' ? ' (sequência V/F, por exemplo VFV)' : q.type === 'true_false' ? ' (V ou F)' : ' (letra da alternativa)'}<input name="answer" value="${safeAttr(typeof q.answer==='string'?q.answer:JSON.stringify(q.answer))}"></label><label>Resolução geral (opcional)<textarea name="explanation">${escapeHTML(q.explanation || '')}</textarea></label><section class="import-image-editor"><div><b>Imagens da questão</b></div>${imageRows || '<p class="fine-print">Nenhuma imagem vinculada a esta questão.</p>'}</section>${bodyImageUpload}${q.type === 'multiple_choice' ? `<section class="import-image-editor"><div><b>Anexar novas imagens às alternativas</b></div><div class="option-image-upload-grid">${uploadRows}</div></section>` : ''}</form>`, `<button class="button secondary" data-action="back-import-preview">Voltar</button><button class="button primary" data-action="save-import-question" data-id="${safeAttr(id)}">Salvar alterações</button>`, 'REVISÃO DO PACOTE');
+  openModal(`Revisar ${q.id}`, `<form id="editImportForm" class="modal-form"><label>Área<select name="area">${Object.keys(SUBJECTS).map(area=>`<option ${questionArea(q)===area?'selected':''}>${escapeHTML(area)}</option>`).join('')}</select></label><label>Matéria<select name="subject">${Object.values(SUBJECTS).flat().map(subject=>`<option ${questionSubject(q)===subject?'selected':''}>${escapeHTML(subject)}</option>`).join('')}</select></label><label>Assunto principal<input name="primaryTopic" value="${safeAttr(q.primaryTopic)}"></label><label>Texto corrido complementar (opcional)<textarea name="statement">${escapeHTML(q.statement)}</textarea></label>${q.type === 'multiple_choice' ? `<label>Alternativas em JSON<textarea name="alternatives" spellcheck="false">${escapeHTML(alternatives)}</textarea></label><label>Figuras e conteúdo estruturado das alternativas (JSON)<textarea name="alternativeContent" spellcheck="false" rows="8">${escapeHTML(JSON.stringify(q.alternativeContent || {}, null, 2))}</textarea><small class="fine-print">Use blocos chart, plot, geometry, diagram, chemistry ou table. Cada letra recebe uma lista de blocos. Imagens ficam reservadas a fotografias, charges e materiais que precisam ser preservados.</small></label>` : ''}${q.type === 'assertion_set' ? `<label>Afirmações (uma por linha)<textarea name="statements">${escapeHTML(statements)}</textarea></label>` : ''}<label>Gabarito${q.type === 'assertion_set' ? ' (sequência V/F, por exemplo VFV)' : q.type === 'true_false' ? ' (V ou F)' : ' (letra da alternativa)'}<input name="answer" value="${safeAttr(typeof q.answer==='string'?q.answer:JSON.stringify(q.answer))}"></label><label>Resolução geral (opcional)<textarea name="explanation">${escapeHTML(q.explanation || '')}</textarea></label><section class="import-image-editor"><div><b>Imagens da questão</b></div>${imageRows || '<p class="fine-print">Nenhuma imagem vinculada a esta questão.</p>'}</section>${bodyImageUpload}${q.type === 'multiple_choice' ? `<section class="import-image-editor"><div><b>Imagens originais das alternativas</b><small>Use somente quando a figura não puder ser reconstruída como gráfico, diagrama ou estrutura nativa.</small></div><div class="option-image-upload-grid">${uploadRows}</div></section>` : ''}</form>`, `<button class="button secondary" data-action="back-import-preview">Voltar</button><button class="button primary" data-action="save-import-question" data-id="${safeAttr(id)}">Salvar alterações</button>`, 'REVISÃO DO PACOTE');
 }
 function applyImportQuestionForm(q, form) {
   const draft = state.importDraft; if (!draft || !q || !form) return false;
@@ -3377,6 +3615,10 @@ function applyImportQuestionForm(q, form) {
   if (q.type === 'multiple_choice' && fd.has('alternatives')) {
     try { const parsed = JSON.parse(String(fd.get('alternatives') || '{}')); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); q.alternatives = Object.fromEntries(Object.entries(parsed).map(([key,value])=>[String(key).toUpperCase(), typeof value === 'string' ? value : String(value?.text ?? '')])); }
     catch { toast('As alternativas precisam ser um objeto JSON válido.'); return false; }
+  }
+  if (q.type === 'multiple_choice' && fd.has('alternativeContent')) {
+    try { const parsed = JSON.parse(String(fd.get('alternativeContent') || '{}')); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); q.alternativeContent = Object.fromEntries(Object.entries(parsed).map(([key, blocks]) => [String(key).toUpperCase(), normalizeLocalContentBlocks(blocks)])); }
+    catch { toast('O conteúdo estruturado das alternativas precisa ser um JSON válido com listas de blocos.'); return false; }
   }
   if (q.type === 'assertion_set' && fd.has('statements')) q.statements = String(fd.get('statements') || '').split('\n').map((text,index)=>({id:q.statements?.[index]?.id || `S${index+1}`,text:text.trim()})).filter(item=>item.text);
   const keep = new Set($$('[data-keep-image]:checked', form).map(el => el.dataset.keepImage));
@@ -3525,7 +3767,7 @@ async function createActivityFromIds(ids, title, config = null, source = null) {
     toast('Há uma atividade em andamento. Retome-a antes de iniciar outra.');
     return;
   }
-  const validIds = orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if (!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0 para esta atividade.' : 'Nenhuma questão disponível para criar a atividade.');
+  const validIds = orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if (!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0/3.0.0 para esta atividade.' : 'Nenhuma questão disponível para criar a atividade.');
   const stamp=nowISO();
   const activity = { id: makeId('activity'), title: String(title||'Atividade').trim().slice(0,100)||'Atividade', questionIds: validIds, status: 'running', createdAt: stamp, startedAt: stamp, activeSince: stamp, elapsedSecs: 0, config: normalizeActivityConfig(config || activityConfigFromBuilder('import')), ...(source?{source}:{}), schemaVersion: 1 };
   await putRecord(state.db, 'activities', activity); state.currentActivity = activity; state.activityAnswers = new Map(); state.activityStart = Date.now(); await refreshData(); pageNavigate('activity');
@@ -3697,7 +3939,7 @@ async function exportQuestionPackage() {
     };
   });
   const relatedExams = state.data.collections.filter(collection => collection.type === 'sourceExam' && (collection.questionIds || []).some(id => questions.some(q => q.id === id)));
-  const pkg = { schemaVersion: '2.0.0', packageId: makeId('package'), packageName: 'Pacote exportado do Grafia Questions', generatedAt: nowISO(), source: { name: 'Grafia Questions', exportedAt: nowISO() }, ...(relatedExams.length === 1 ? { sourceExam: { title: relatedExams[0].title, description: relatedExams[0].description, questionIds: relatedExams[0].questionIds, originalOrder: relatedExams[0].originalOrder } } : {}), questions, textBases: state.data.textBases };
+  const pkg = { schemaVersion: '3.0.0', packageId: makeId('package'), packageName: 'Pacote exportado do Grafia Questions', generatedAt: nowISO(), source: { name: 'Grafia Questions', exportedAt: nowISO() }, ...(relatedExams.length === 1 ? { sourceExam: { title: relatedExams[0].title, description: relatedExams[0].description, questionIds: relatedExams[0].questionIds, originalOrder: relatedExams[0].originalOrder } } : {}), questions, textBases: state.data.textBases };
   entries.unshift({ name: 'pacote.json', data: JSON.stringify(pkg,null,2) });
   const packageBlob = await writeZip(entries);
   const stamp = Date.now();
@@ -3872,7 +4114,7 @@ async function restoreBackup() {
 
 async function downloadTemplate() {
   const template = {
-    schemaVersion: '2.0.0', packageId: 'pacote-identificador-unico', packageName: 'Nome do pacote', generatedAt: nowISO(),
+    schemaVersion: '3.0.0', packageId: 'pacote-identificador-unico', packageName: 'Nome do pacote', generatedAt: nowISO(),
     source: { name: '', exam: '', year: null },
     textBases: [],
     questions: []
@@ -3891,7 +4133,7 @@ async function clearDatabase() {
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  if (await getSetting(state.db, 'appVersion', '') !== '1.10.8') await setSetting(state.db, 'appVersion', '1.10.8');
+  if (await getSetting(state.db, 'appVersion', '') !== '1.13.0') await setSetting(state.db, 'appVersion', '1.13.0');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -4127,7 +4369,7 @@ async function toggleTextHighlight() {
 }
 async function toggleDimmedOption(questionId, option) {
   if (!state.currentActivity || state.currentActivity.status !== 'running') return;
-  const old = state.activityAnswers.get(questionId) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
+  const old = state.activityAnswers.get(questionId) || answerById(`${state.currentActivity.id}::${questionId}`) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
   if (answerIsLocked(old, normalizeActivityConfig(state.currentActivity.config || {}))) return;
   const options = new Set(old.dimmedOptions || old.eliminatedOptions || []);
   const canonical = String(option).toUpperCase();
@@ -4675,7 +4917,7 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    if (await getSetting(state.db, 'appVersion', '') !== '1.10.8') await setSetting(state.db, 'appVersion', '1.10.8');
+    if (await getSetting(state.db, 'appVersion', '') !== '1.13.0') await setSetting(state.db, 'appVersion', '1.13.0');
     await refreshData(false);
     // Load a previously running activity before renderAll(). renderAll() can
     // auto-resume one itself; doing both here used to query the same answers
@@ -4688,7 +4930,7 @@ async function initialize() {
     renderAll();
     scheduleLegacyPackageCleanup();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.10.8',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.13.0',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);

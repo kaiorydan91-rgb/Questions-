@@ -1,5 +1,5 @@
-import { getAll } from './db.js';
-import { readZip, writeZip } from './zip.js';
+import { getAll } from './db.js?v=1.13.0';
+import { readZip, writeZip } from './zip.js?v=1.13.0';
 
 const SUBJECT_AREA = {
   'Português': 'Linguagens', 'Literatura': 'Linguagens', 'Inglês': 'Linguagens', 'Espanhol': 'Linguagens', 'Artes': 'Linguagens', 'Educação Física': 'Linguagens',
@@ -11,8 +11,14 @@ const str = value => typeof value === 'string' ? value.trim() : (value == null ?
 const makeId = () => `q-${crypto.randomUUID()}`;
 const toArray = value => Array.isArray(value) ? value : (value == null || value === '' ? [] : [value]);
 
-const BLOCK_TYPES = new Set(['paragraph','heading','quote','poem','list','formula','chemistry','table','image','divider','code','callout','command','chart','diagram']);
-function normalizeBlock(block, index = 0) {
+const BLOCK_TYPES = new Set(['paragraph','heading','quote','poem','list','formula','chemistry','table','image','divider','code','callout','command','chart','diagram','plot','geometry']);
+const MAX_CONTENT_DEPTH = 24;
+const MAX_BLOCKS_PER_LEVEL = 500;
+const MAX_TOTAL_BLOCKS = 2000;
+function normalizeBlock(block, index = 0, depth = 0, budget = null) {
+  budget ||= { count: 0 };
+  if (++budget.count > MAX_TOTAL_BLOCKS) throw new Error(`Uma questão não pode conter mais de ${MAX_TOTAL_BLOCKS} blocos estruturados.`);
+  if (depth > MAX_CONTENT_DEPTH) throw new Error(`O conteúdo ultrapassa o limite de ${MAX_CONTENT_DEPTH} níveis de blocos aninhados.`);
   if (typeof block === 'string') return { id: `block-${index + 1}`, type: 'paragraph', text: block };
   if (!block || typeof block !== 'object' || Array.isArray(block)) throw new Error(`O bloco de conteúdo ${index + 1} precisa ser um objeto ou texto.`);
   const type = str(block.type ?? block.kind ?? block.tipo).toLowerCase().replace(/[- ]/g, '_');
@@ -27,20 +33,23 @@ function normalizeBlock(block, index = 0) {
     result.stanzas = result.stanzas.map(stanza => Array.isArray(stanza) ? stanza.map(String) : (Array.isArray(stanza?.verses) ? stanza.verses.map(String) : [String(stanza?.text ?? stanza?.content ?? '')]));
   }
   if (result.items != null && !Array.isArray(result.items)) throw new Error(`Os itens do bloco ${result.id} precisam ser uma lista.`);
-  if (Array.isArray(result.items)) result.items = result.items.map(item => { const next = typeof item === 'object' && item ? { ...item, text: String(item.text ?? item.content ?? '') } : { text: String(item) }; if (next.children != null) next.children = normalizeBlocks(next.children); return next; });
-  if (result.headers != null && !Array.isArray(result.headers)) throw new Error(`Os cabeçalhos da tabela ${result.id} precisam ser uma lista.`);
-  if (result.headerRows != null && (!Array.isArray(result.headerRows) || result.headerRows.some(row => !Array.isArray(row)))) throw new Error(`As linhas de cabeçalho da tabela ${result.id} precisam ser uma lista de listas.`);
-  if (result.rows != null && !Array.isArray(result.rows)) throw new Error(`As linhas da tabela ${result.id} precisam ser uma lista.`);
+  if (Array.isArray(result.items)) result.items = result.items.map(item => { const next = typeof item === 'object' && item ? { ...item, text: String(item.text ?? item.content ?? '') } : { text: String(item) }; if (next.children != null) next.children = normalizeBlocks(next.children, depth + 1, budget); return next; });
+  if (result.headers != null && (!Array.isArray(result.headers) || result.headers.length > 30)) throw new Error(`Os cabeçalhos da tabela ${result.id} precisam ser uma lista com no máximo 30 colunas.`);
+  if (result.headerRows != null && (!Array.isArray(result.headerRows) || result.headerRows.length > 5 || result.headerRows.some(row => !Array.isArray(row) || row.length > 30))) throw new Error(`As linhas de cabeçalho da tabela ${result.id} precisam ter até 5 linhas e 30 colunas.`);
+  if (result.rows != null && (!Array.isArray(result.rows) || result.rows.length > 300 || result.rows.some(row => !Array.isArray(row) || row.length > 30))) throw new Error(`As linhas da tabela ${result.id} precisam ter até 300 linhas e 30 colunas.`);
   if (Array.isArray(result.headers)) result.headers = result.headers.map(cell => typeof cell === 'object' && cell ? { ...cell, text: String(cell.text ?? cell.content ?? '') } : { text: String(cell) });
   if (Array.isArray(result.headerRows)) result.headerRows = result.headerRows.map(row => row.map(cell => typeof cell === 'object' && cell ? { ...cell, header: true, text: String(cell.text ?? cell.content ?? '') } : { text: String(cell), header: true }));
-  if (Array.isArray(result.rows)) result.rows = result.rows.map(row => Array.isArray(row) ? row.map(cell => typeof cell === 'object' && cell ? { ...cell, text: String(cell.text ?? cell.content ?? '') } : { text: String(cell) }) : []);
-  if (result.children != null) { if (!Array.isArray(result.children)) throw new Error(`Os elementos filhos do bloco ${result.id} precisam ser uma lista.`); result.children = normalizeBlocks(result.children); }
+  if (Array.isArray(result.rows)) result.rows = result.rows.map(row => row.map(cell => typeof cell === 'object' && cell ? { ...cell, text: String(cell.text ?? cell.content ?? '') } : { text: String(cell) }));
+  if (result.children != null) { if (!Array.isArray(result.children)) throw new Error(`Os elementos filhos do bloco ${result.id} precisam ser uma lista.`); result.children = normalizeBlocks(result.children, depth + 1, budget); }
+  if (['chart','plot','geometry','diagram','chemistry'].includes(result.type) && result.spec != null && (typeof result.spec !== 'object' || Array.isArray(result.spec))) throw new Error(`A especificação gráfica do bloco ${result.id} precisa ser um objeto.`);
   return result;
 }
-function normalizeBlocks(value) {
+function normalizeBlocks(value, depth = 0, budget = { count: 0 }) {
+  if (depth > MAX_CONTENT_DEPTH) throw new Error(`O conteúdo ultrapassa o limite de ${MAX_CONTENT_DEPTH} níveis de blocos aninhados.`);
   if (value == null) return [];
   if (!Array.isArray(value)) throw new Error('O conteúdo estruturado precisa ser uma lista de blocos.');
-  return value.map(normalizeBlock);
+  if (value.length > MAX_BLOCKS_PER_LEVEL) throw new Error(`Uma seção de conteúdo não pode conter mais de ${MAX_BLOCKS_PER_LEVEL} blocos.`);
+  return value.map((block, index) => normalizeBlock(block, index, depth, budget));
 }
 function blockPlainText(blocks) {
   return (blocks || []).map(block => [block.text, ...(block.stanzas || []).flat(), ...(block.items || []).map(item => item.text), ...(block.children ? [blockPlainText(block.children)] : [])].filter(Boolean).join(' ')).join(' ').trim();
@@ -408,10 +417,124 @@ function validateQuestion(question, index, textBaseIds, assetMap, invalidAssetId
   else if (question.area && SUBJECT_AREA[question.subject] !== question.area) issues.push(`A matéria ${question.subject} pertence à área ${SUBJECT_AREA[question.subject]}, não a ${question.area}.`);
   if (!question.primaryTopic) issues.push('Assunto principal não informado.');
   if (!question.statement && !(question.contentBlocks || []).length && !(question.textBaseId && textBaseIds.has(question.textBaseId))) issues.push('Enunciado vazio: informe statement, content com blocos ou um textBaseId válido.');
+  const isNumeric = value => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+  const chartValue = datum => datum && typeof datum === 'object'
+    ? (Array.isArray(datum) ? datum[1] : (datum.value ?? datum.y))
+    : datum;
+  const chartCategory = (datum, index) => String(datum && typeof datum === 'object' && !Array.isArray(datum)
+    ? (datum.label ?? datum.x ?? index + 1)
+    : index + 1);
+  const validateAxis = (axis, label, blockId, location) => {
+    if (axis == null) return;
+    if (typeof axis !== 'object' || Array.isArray(axis)) {
+      issues.push(`O eixo ${label} do gráfico ${blockId} em ${location} precisa ser um objeto.`);
+      return;
+    }
+    if (axis.min != null && !isNumeric(axis.min)) issues.push(`O limite mínimo do eixo ${label} do gráfico ${blockId} em ${location} não é numérico.`);
+    if (axis.max != null && !isNumeric(axis.max)) issues.push(`O limite máximo do eixo ${label} do gráfico ${blockId} em ${location} não é numérico.`);
+    if (axis.min != null && axis.max != null && isNumeric(axis.min) && isNumeric(axis.max) && Number(axis.max) <= Number(axis.min)) {
+      issues.push(`A escala ${label} do gráfico ${blockId} em ${location} é inválida.`);
+    }
+  };
   const validateBlocks = (blocks, location) => {
     for (const block of blocks || []) {
       if (!BLOCK_TYPES.has(block.type)) issues.push(`Tipo de bloco não reconhecido em ${location}: ${block.type} (${block.id}). O conteúdo original foi preservado, mas precisa de revisão.`);
-      if (['image','diagram','chart'].includes(block.type) && !(question.images || []).some(image => image.assetId === String(block.assetId ?? block.imageId ?? ''))) issues.push(`O bloco de imagem ${block.id} em ${location} não aponta para uma imagem declarada em images[].`);
+      const isLegacyImage = ['chart','diagram'].includes(block.type) && Boolean(block.assetId || block.imageId);
+      if (block.type === 'chart' && !isLegacyImage) {
+        const spec = block.spec && typeof block.spec === 'object' ? block.spec : block;
+        const series = Array.isArray(spec.series) && spec.series.length ? spec.series : [{ name: spec.seriesName || '', data: spec.data }];
+        const chartType = String(spec.chartType || spec.kind || 'bar').toLowerCase();
+        const supported = ['bar','column','line','area','scatter','pie','doughnut','donut'];
+        const validSeries = Array.isArray(series) && series.length > 0 && series.length <= 12 && series.every(item => item && typeof item === 'object' && Array.isArray(item.data) && item.data.length > 0);
+        const totalPoints = Array.isArray(series) ? series.reduce((total, item) => total + (Array.isArray(item?.data) ? item.data.length : 0), 0) : 0;
+        if (Array.isArray(series) && series.length > 12) issues.push(`O gráfico ${block.id} em ${location} ultrapassa o limite de 12 séries.`);
+        if (totalPoints > 5000) issues.push(`O gráfico ${block.id} em ${location} ultrapassa o limite de 5.000 pontos.`);
+        if (!validSeries) issues.push(`O gráfico ${block.id} em ${location} precisa de spec.data ou spec.series[].data com pelo menos um registro em cada série.`);
+        if (!supported.includes(chartType)) issues.push(`O gráfico ${block.id} em ${location} usa um tipo não reconhecido: ${chartType}.`);
+        if (validSeries) {
+          if (chartType === 'scatter') {
+            const validScatter = series.every(item => item.data.every(datum => {
+              const x = Array.isArray(datum) ? datum[0] : datum?.x;
+              const y = Array.isArray(datum) ? datum[1] : (datum?.y ?? datum?.value);
+              return isNumeric(x) && isNumeric(y);
+            }));
+            if (!validScatter) issues.push(`O gráfico de dispersão ${block.id} em ${location} exige valores numéricos x e y em todos os pontos.`);
+          } else if (series.some(item => item.data.some(datum => !isNumeric(chartValue(datum))))) {
+            issues.push(`O gráfico ${block.id} em ${location} contém valores numéricos inválidos.`);
+          }
+          if (['bar','column','line','area'].includes(chartType)) {
+            const first = series[0].data.map(chartCategory);
+            if (series.some(item => item.data.length !== first.length || item.data.some((datum,index) => chartCategory(datum,index) !== first[index]))) {
+              issues.push(`As séries do gráfico ${block.id} em ${location} precisam usar a mesma quantidade e ordem de categorias.`);
+            }
+          }
+          if (['pie','doughnut','donut'].includes(chartType)) {
+            if (series.length !== 1) issues.push(`O gráfico circular ${block.id} em ${location} deve ter apenas uma série.`);
+            const values = series.flatMap(item => item.data.map(chartValue));
+            if (values.some(value => isNumeric(value) && Number(value) < 0)) issues.push(`O gráfico circular ${block.id} em ${location} não aceita valores negativos.`);
+            if (values.length && values.every(isNumeric) && values.every(value => Number(value) === 0)) issues.push(`O gráfico circular ${block.id} em ${location} precisa ter pelo menos um valor maior que zero.`);
+          }
+        }
+        validateAxis(spec.yAxis, 'vertical', block.id, location);
+        if (chartType === 'scatter') validateAxis(spec.xAxis, 'horizontal', block.id, location);
+      }
+      if (block.type === 'plot') {
+        const spec = block.spec && typeof block.spec === 'object' ? block.spec : block;
+        const validPoints = points => Array.isArray(points) && points.length > 0 && points.every(point => Array.isArray(point) && point.length >= 2 && point.slice(0,2).every(isNumeric));
+        const validCoefficients = values => Array.isArray(values) && values.length > 0 && values.every(isNumeric);
+        if (!Array.isArray(spec.series) || !spec.series.length || spec.series.length > 12 || spec.series.some(series => !series || typeof series !== 'object' || !(validPoints(series.points) || validCoefficients(series.coefficients) || (series.function?.type === 'polynomial' && validCoefficients(series.function.coefficients))))) {
+          issues.push(`O gráfico cartesiano ${block.id} em ${location} precisa de até 12 séries com pontos ou coeficientes polinomiais válidos.`);
+        }
+        const plotPoints = Array.isArray(spec.series) ? spec.series.reduce((total, item) => total + (Array.isArray(item?.points) ? item.points.length : 0), 0) : 0;
+        const oversizedPolynomial = Array.isArray(spec.series) && spec.series.some(item => (Array.isArray(item?.coefficients) && item.coefficients.length > 12) || (Array.isArray(item?.function?.coefficients) && item.function.coefficients.length > 12));
+        if (plotPoints > 5000 || oversizedPolynomial) issues.push(`O gráfico cartesiano ${block.id} em ${location} excede o limite de 5.000 pontos ou 12 coeficientes por função.`);
+        validateAxis(spec.xAxis, 'horizontal', block.id, location);
+        validateAxis(spec.yAxis, 'vertical', block.id, location);
+        if (Array.isArray(spec.series)) for (const series of spec.series.filter(item => item && typeof item === 'object')) {
+          const domain = series.function?.domain || series.domain;
+          if (Array.isArray(domain) && domain.length >= 2 && (!isNumeric(domain[0]) || !isNumeric(domain[1]) || Number(domain[1]) <= Number(domain[0]))) issues.push(`O domínio da função no gráfico ${block.id} em ${location} é inválido.`);
+        }
+      }
+      if (block.type === 'geometry') {
+        const spec = block.spec && typeof block.spec === 'object' ? block.spec : block;
+        const shapes = Array.isArray(spec.shapes) ? spec.shapes : [];
+        const validArray = values => Array.isArray(values) && values.every(isNumeric);
+        const invalidShape = shape => {
+          if (!shape || typeof shape !== 'object' || !['circle','ellipse','rect','polygon','line'].includes(shape.type)) return true;
+          if (shape.type === 'circle') return !validArray([shape.cx,shape.cy,shape.r]) || Number(shape.r) <= 0;
+          if (shape.type === 'ellipse') return !validArray([shape.cx,shape.cy,shape.rx,shape.ry]) || Number(shape.rx) <= 0 || Number(shape.ry) <= 0;
+          if (shape.type === 'rect') return !validArray([shape.x,shape.y,shape.width,shape.height]) || Number(shape.width) <= 0 || Number(shape.height) <= 0;
+          if (shape.type === 'line') return !validArray(shape.from) || !validArray(shape.to) || shape.from.length < 2 || shape.to.length < 2;
+          return !Array.isArray(shape.points) || shape.points.length < 3 || shape.points.some(point => !validArray(point) || point.length < 2);
+        };
+        const geometryPoints = shapes.reduce((total, shape) => total + (shape?.type === 'polygon' && Array.isArray(shape.points) ? shape.points.length : 0), 0);
+        if (!shapes.length || shapes.length > 200 || geometryPoints > 5000 || shapes.some(invalidShape) || shapes.some(shape => shape.type === 'polygon' && shape.points.length > 500)) issues.push(`A figura geométrica ${block.id} em ${location} precisa conter até 200 formas reconhecidas, com no máximo 500 pontos por polígono.`);
+      }
+      if (block.type === 'diagram' && !isLegacyImage) {
+        const spec = block.spec && typeof block.spec === 'object' ? block.spec : block;
+        const nodeList = Array.isArray(spec.nodes) ? spec.nodes : [];
+        const nodeIds = new Set(nodeList.filter(node => node && typeof node === 'object').map(node => String(node.id)));
+        const invalidNodes = nodeList.some(node => !node || typeof node !== 'object' || !String(node.id ?? '').trim() || !isNumeric(node.x) || !isNumeric(node.y) || !['rect','circle'].includes(String(node.shape || 'rect')));
+        const invalidEdges = !Array.isArray(spec.edges) || spec.edges.some(edge => !edge || typeof edge !== 'object' || !nodeIds.has(String(edge.from)) || !nodeIds.has(String(edge.to)));
+        if (!nodeList.length || nodeList.length > 200 || (Array.isArray(spec.edges) && spec.edges.length > 500) || nodeIds.size !== nodeList.length || invalidNodes || invalidEdges) issues.push(`O diagrama ${block.id} em ${location} precisa conter até 200 nós e 500 conexões válidas.`);
+      }
+      if (block.type === 'chemistry') {
+        const spec = block.spec && typeof block.spec === 'object' ? block.spec : block;
+        const hasNativeStructure = Array.isArray(spec.atoms) || Array.isArray(spec.bonds);
+        if (hasNativeStructure) {
+          const atomList = Array.isArray(spec.atoms) ? spec.atoms : [];
+          const bondList = Array.isArray(spec.bonds) ? spec.bonds : [];
+          const atomIds = new Set(atomList.filter(atom => atom && typeof atom === 'object').map(atom => String(atom.id)));
+          const elements = new Set('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og'.split(' '));
+          const invalidAtoms = atomList.some(atom => !atom || typeof atom !== 'object' || !String(atom.id ?? '').trim() || !elements.has(String(atom.element ?? '')) || !isNumeric(atom.x) || !isNumeric(atom.y));
+          const invalidBonds = bondList.some(bond => !bond || typeof bond !== 'object' || !atomIds.has(String(bond.from)) || !atomIds.has(String(bond.to)) || String(bond.from) === String(bond.to) || ![1,2,3].includes(Number(bond.order ?? 1)));
+          if (!atomList.length || atomList.length > 200 || bondList.length > 500 || atomIds.size !== atomList.length || invalidAtoms || invalidBonds) issues.push(`A estrutura química ${block.id} em ${location} precisa conter até 200 átomos e 500 ligações válidas entre átomos existentes.`);
+        } else if (!str(block.formula ?? spec.formula ?? block.mathml ?? spec.mathml ?? block.text ?? block.content)) {
+          issues.push(`O bloco químico ${block.id} em ${location} precisa informar uma fórmula, MathML ou uma estrutura nativa de átomos e ligações.`);
+        }
+      }
+      if (block.type === 'table' && (!Array.isArray(block.rows) || block.rows.length > 300 || block.rows.some(row => !Array.isArray(row) || row.length > 30) || (Array.isArray(block.headers) && block.headers.length > 30) || (Array.isArray(block.headerRows) && (block.headerRows.length > 5 || block.headerRows.some(row => !Array.isArray(row) || row.length > 30))))) issues.push(`A tabela ${block.id} em ${location} precisa conter até 300 linhas, 5 linhas de cabeçalho e 30 colunas.`);
+      if ((block.type === 'image' || (isLegacyImage)) && !(question.images || []).some(image => image.assetId === String(block.assetId ?? block.imageId ?? ''))) issues.push(`O bloco de imagem ${block.id} em ${location} não aponta para uma imagem declarada em images[].`);
       validateBlocks(block.children || [], location);
       for (const item of block.items || []) validateBlocks(item.children || [], location);
     }
@@ -498,7 +621,7 @@ export async function prepareQuestionImport(db, jsonFile, zipFile = null) {
   let pkg;
   try { pkg = JSON.parse(rawText); } catch { throw new Error('O arquivo de questões não contém JSON válido.'); }
   if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) throw new Error('A estrutura do arquivo precisa ser um objeto JSON.');
-  if (!['1.0', '1.0.0', '2.0', '2.0.0'].includes(String(pkg.schemaVersion ?? pkg.schema_version ?? ''))) throw new Error('Versão de pacote não suportada. Use schemaVersion "1.0.0" ou "2.0.0".');
+  if (!['1.0', '1.0.0', '2.0', '2.0.0', '3.0', '3.0.0'].includes(String(pkg.schemaVersion ?? pkg.schema_version ?? ''))) throw new Error('Versão de pacote não suportada. Use schemaVersion "1.0.0", "2.0.0" ou "3.0.0".');
   if (!str(pkg.packageId ?? pkg.package_id)) throw new Error('O pacote precisa de um packageId estável para permitir identificação e retomada da importação.');
   if (!Array.isArray(pkg.questions)) throw new Error('O pacote precisa conter uma lista "questions".');
   if (pkg.questions.length === 0) throw new Error('O pacote não contém questões. Adicione pelo menos uma questão antes de importar.');
@@ -770,7 +893,7 @@ export async function prepareQuestionImportFromArchive(db, archiveFile) {
     try { parsed = JSON.parse(await blob.text()); } catch { continue; }
     const version = String(parsed?.schemaVersion ?? parsed?.schema_version ?? '');
     if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.questions)
-      && ['1.0', '1.0.0', '2.0', '2.0.0'].includes(version)
+      && ['1.0', '1.0.0', '2.0', '2.0.0', '3.0', '3.0.0'].includes(version)
       && str(parsed.packageId ?? parsed.package_id)) {
       jsonCandidates.push({ path, blob, parsed });
     }
