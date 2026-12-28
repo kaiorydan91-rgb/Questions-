@@ -1,4 +1,20 @@
-# Grafia Questions — versão 1.13.0
+# Grafia Questions — versão 1.15.0
+
+## Atualização 1.15.0 — Limpeza silenciosa de comandos duplicados
+
+A versão 1.15.0 adiciona uma rotina interna de manutenção que identifica trechos longos e quase integralmente repetidos entre o comando e o enunciado. A análise é feita por correspondência sequencial de palavras normalizadas (ignorando diferenças de acentos, maiúsculas e pontuação), com limites conservadores para evitar apagar instruções curtas ou coincidências genéricas.
+
+A limpeza começa em segundo plano depois da inicialização, continua em lotes pequenos durante o uso normal, retoma de um ponto salvo quando o aplicativo é reaberto e também verifica questões novas/enriquecidas após uma importação concluída. Não bloqueia a abertura nem a resolução de atividades. Figuras, fórmulas, tabelas, alternativas, texto-base e o conteúdo do próprio comando são preservados. Antes de qualquer alteração, a versão anterior da questão é arquivada no histórico de versões (limite existente de cinco versões).
+
+## Atualização 1.14.0 — Banco, desempenho, troca segura de atividades e diálogos integrados
+
+- O Banco abre por padrão em “Pacotes e histórico”; a aba de Pacotes e histórico foi posicionada à esquerda e a aba Questões à direita.
+- A tela de Desempenho agora possui recuperação resiliente: se uma análise/gráfico falhar, um resumo calculado diretamente do histórico local permanece visível e a falha fica indicada sem esconder todo o conteúdo. A atualização manual também recarrega os registros diretamente do IndexedDB.
+- Ao resolver uma importação, criar uma tarefa a partir de pacote, montar uma prova ENEM ou iniciar/retomar outra tarefa, a atividade em andamento é pausada automaticamente. Respostas, marcações, grifos e tempo são persistidos antes da troca; a sessão anterior fica em “Atividades salvas” e pode ser retomada depois.
+- O contador de questões marcadas considera IDs únicos da atividade aberta, combina o cache da sessão com os registros persistidos e inclui registros legados carregados na sessão atual. Marcar e desmarcar atualiza o número imediatamente.
+- Confirmações nativas do navegador foram substituídas por diálogos do próprio Grafia, com textos revisados, ações claras e estilo integrado. Isso abrange descarte, exclusão, restauração e substituição de dados.
+- Mantidos o Schema 3.0.0, a estrutura do IndexedDB e os dados locais existentes; a atualização não solicita limpeza nem migração destrutiva.
+- Validação desta versão: suíte de testes de regressão, testes específicos de troca de atividades/contador/diálogos, sintaxe JavaScript, conferência de referências de cache e integridade do ZIP. A validação visual em navegador real/headless não está disponível neste ambiente.
 
 ## Atualização 1.13.0 — auditoria de regressões, validação de figuras e cache offline
 

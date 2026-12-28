@@ -1,18 +1,19 @@
 const SCOPE_PATH = new URL(self.registration.scope).pathname;
 const SCOPE_KEY = SCOPE_PATH.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
 const CACHE_PREFIX = `grafia-questions-${SCOPE_KEY}-`;
-const CACHE_NAME = `${CACHE_PREFIX}v1.13.0`;
+const CACHE_NAME = `${CACHE_PREFIX}v1.15.0`;
 const CORE_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/app.css?v=1.13.0',
-  './js/app.js?v=1.13.0',
-  './js/db.js?v=1.13.0',
-  './js/importer.js?v=1.13.0',
-  './js/zip.js?v=1.13.0',
-  './js/enem-strategy.js?v=1.13.0',
-  './js/import-worker.js?v=1.13.0',
+  './css/app.css?v=1.15.0',
+  './js/app.js?v=1.15.0',
+  './js/db.js?v=1.15.0',
+  './js/importer.js?v=1.15.0',
+  './js/zip.js?v=1.15.0',
+  './js/enem-strategy.js?v=1.15.0',
+  './js/import-worker.js?v=1.15.0',
+  './js/command-deduplicator.js?v=1.15.0',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
