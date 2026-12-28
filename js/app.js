@@ -1,7 +1,8 @@
-import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.13.0';
-import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.13.0';
-import { readZip, writeZip, downloadBlob } from './zip.js?v=1.13.0';
-import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.13.0';
+import { openDB, getAll, getAllStoresSnapshot, getChangesSnapshot, getOne, putRecord, deleteRecord, deleteRecords, writeBatch, writeQuestionMaintenanceBatch, replaceAllData, mergeAllData, getSetting, setSetting, countAll } from './db.js?v=1.15.0';
+import { prepareQuestionImport, prepareQuestionImportFromArchive, mergeQuestion, normalizeSearch } from './importer.js?v=1.15.0';
+import { readZip, writeZip, downloadBlob } from './zip.js?v=1.15.0';
+import { ENEM_STRATEGY_VERSION, normalizeSelectedEnemAreas, selectStrategicEnemUnits, orderStrategicEnemUnits } from './enem-strategy.js?v=1.15.0';
+import { deduplicateQuestionCommand } from './command-deduplicator.js?v=1.15.0';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -180,13 +181,24 @@ function answerIsLocked(answer, config) {
 }
 const state = {
   db: null, data: {}, page: 'home', importDraft: null, currentActivity: null, activityResultReturnPage: null,
-  activityAnswers: new Map(), activityTimer: null, activityStart: null, intervalCorrectionPromise: null,
+  activityAnswers: new Map(), activityTimer: null, activityStart: null, intervalCorrectionPromise: null, confirmationResolver: null,
   reviewFilter: 'due', assetUrls: new Map(), restoreDraft: null, restoreConflicts: [], restoreChoices: {}, bankPage: 1, pendingBackup: null, finishingActivityId: null,
-  bankTab: 'questions', performancePeriod: 'all', performanceArea: '', performanceSubject: '', performanceTopic: '', importTaskDraft: null, selectedPackageKeys: new Set(),
+  bankTab: 'packages', performancePeriod: 'all', performanceArea: '', performanceSubject: '', performanceTopic: '', importTaskDraft: null, selectedPackageKeys: new Set(),
   libraryTab: 'notes', librarySearch: '', librarySubject: '', librarySort: 'recent',
   activityFilters: { areas: [], subjects: [], topics: [], schemaV2Only: false },
   activityTopicPickerOpen: false, activityTopicSearch: '', longPressTimer: null, longPressFiredAt: 0, longPressPointerId: null
 };
+
+const COMMAND_DEDUP_SCAN_VERSION = 1;
+const COMMAND_DEDUP_BATCH_SIZE = 12;
+let commandDedupTaskHandle = null;
+let commandDedupTaskRunning = false;
+let commandDedupBulkLoaded = false;
+let commandDedupBulkComplete = false;
+let commandDedupBulkCursor = '';
+let commandDedupBulkQueue = [];
+const commandDedupTargetQueue = new Set();
+let commandDedupPendingPersist = Promise.resolve();
 
 function escapeHTML(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -276,11 +288,40 @@ function openModal(title, body, footer = '', eyebrow = 'GRAFIA QUESTIONS') {
   $('#modal').scrollTop = 0;
 }
 function closeModal() {
-  $('#modal').classList.remove('task-builder-modal');
+  $('#modal').classList.remove('task-builder-modal', 'confirmation-modal');
   $('#modalBackdrop').classList.add('hidden');
   unobserveAssetImages($('#modalBody'));
   $('#modalBody').innerHTML = '';
   $('#modalFooter').innerHTML = '';
+  const pendingResolver = state.confirmationResolver;
+  state.confirmationResolver = null;
+  pendingResolver?.(false);
+}
+function resolveConfirmation(confirmed) {
+  const resolver = state.confirmationResolver;
+  state.confirmationResolver = null;
+  closeModal();
+  resolver?.(Boolean(confirmed));
+}
+function confirmDialog({
+  title = 'Confirmar ação',
+  message = 'Deseja continuar?',
+  confirmLabel = 'Continuar',
+  cancelLabel = 'Cancelar',
+  danger = false,
+  eyebrow = 'CONFIRMAÇÃO'
+} = {}) {
+  if (state.confirmationResolver) resolveConfirmation(false);
+  return new Promise(resolve => {
+    state.confirmationResolver = resolve;
+    const safeMessage = escapeHTML(message).replace(/\n/g, '<br>');
+    const icon = danger ? '!' : '?';
+    const body = `<div class="confirmation-content"><span class="confirmation-icon ${danger ? 'danger' : ''}" aria-hidden="true">${icon}</span><div class="confirmation-copy"><p>${safeMessage}</p></div></div>`;
+    const footer = `<button class="button secondary" type="button" data-action="resolve-confirmation" data-confirmed="false">${escapeHTML(cancelLabel)}</button><button class="button ${danger ? 'danger' : 'primary'}" type="button" data-action="resolve-confirmation" data-confirmed="true">${escapeHTML(confirmLabel)}</button>`;
+    openModal(title, body, footer, eyebrow);
+    $('#modal').classList.add('confirmation-modal');
+    $('#modalFooter [data-confirmed="false"]')?.focus({ preventScroll: true });
+  });
 }
 
 async function refreshData(render = true) {
@@ -371,7 +412,24 @@ function isCustomTopic(topic) {
   return Boolean(topic && (topic.custom === true || topic.source === 'custom') && String(topic.label || '').trim());
 }
 
-function completedAnswers() { const ids = new Set(state.data.activities.filter(item => item.status === 'completed').map(item => item.id)); return state.data.answers.filter(item => ids.has(item.activityId) && item.response !== '' && item.response != null && item.isCorrect != null); }
+function answerActivityId(answer) {
+  const explicit = String(answer?.activityId || '').trim();
+  if (explicit) return explicit;
+  const id = String(answer?.id || '');
+  const separator = id.indexOf('::');
+  return separator > 0 ? id.slice(0, separator) : '';
+}
+function answerQuestionId(answer) {
+  const explicit = String(answer?.questionId ?? '').trim();
+  if (explicit) return explicit;
+  const id = String(answer?.id || '');
+  const separator = id.indexOf('::');
+  return separator > 0 ? id.slice(separator + 2) : '';
+}
+function completedAnswers() {
+  const ids = new Set(state.data.activities.filter(item => item.status === 'completed').map(item => String(item.id)));
+  return state.data.answers.filter(item => ids.has(answerActivityId(item)) && item.response !== '' && item.response != null && item.isCorrect != null);
+}
 function clearAssetUrlCache() {
   assetImageObserver?.disconnect();
   assetImageObserver = null;
@@ -387,7 +445,7 @@ function pageNavigate(page) {
   $$('.page').forEach(element => element.classList.toggle('active', element.dataset.pageId === page));
   $$('.nav-item[data-page]').forEach(element => element.classList.toggle('active', element.dataset.page === page));
   if (page === 'home') renderHome();
-  if (page === 'bank') { renderBank(); renderPackageHistory(); setBankTab(state.bankTab); }
+  if (page === 'bank') { state.bankTab = 'packages'; renderBank(); renderPackageHistory(); setBankTab('packages'); }
   if (page === 'activity') { if (state.currentActivity?.status === 'running') { renderSession(); startActivityTimer(); } else renderActivityBuilder(); }
   if (page === 'performance') { renderPerformance(); void refreshPerformanceSnapshot(); }
   if (page === 'reviews') renderReviews();
@@ -764,8 +822,11 @@ function renderSavedActivities() {
   $('#savedActivitiesCount').textContent = String(saved.length);
   const answersByActivity = new Map();
   for (const answer of state.data.answers) {
-    if (!answersByActivity.has(answer.activityId)) answersByActivity.set(answer.activityId, new Map());
-    answersByActivity.get(answer.activityId).set(String(answer.questionId), answer);
+    const activityId = answerActivityId(answer);
+    const questionId = answerQuestionId(answer);
+    if (!activityId || !questionId) continue;
+    if (!answersByActivity.has(activityId)) answersByActivity.set(activityId, new Map());
+    answersByActivity.get(activityId).set(questionId, answer);
   }
   $('#savedActivitiesList').innerHTML = saved.map(activity => {
     const questions = (activity.questionIds || []).map(questionById).filter(Boolean);
@@ -956,18 +1017,6 @@ async function createEnemExamTasks({
   navigationMode = 'free',
   questionOrder = 'strategic'
 } = {}) {
-  const storedActivities = await getAll(state.db, 'activities');
-  state.data.activities = storedActivities;
-  const alreadyRunning = storedActivities.filter(item => item.status === 'running').sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-  if (alreadyRunning) {
-    closeModal();
-    state.currentActivity = alreadyRunning;
-    await loadActivityAnswers(alreadyRunning.id);
-    pageNavigate('activity');
-    startActivityTimer();
-    toast('Há uma atividade em andamento. Retome-a antes de criar outra.');
-    return false;
-  }
   const selectedAreas = normalizeSelectedEnemAreas(areas, ENEM_AREA_ORDER);
   if (!selectedAreas.length) {
     toast('Selecione ao menos uma área para montar a prova ENEM.');
@@ -1058,6 +1107,7 @@ async function createEnemExamTasks({
       schemaVersion: 1
     });
   }
+  await pauseRunningActivityForTaskSwitch();
   for (const task of tasks) await putRecord(state.db, 'activities', task);
   await refreshData();
   pageNavigate('activity');
@@ -1249,8 +1299,8 @@ async function makeActivity() {
 }
 
 async function loadActivityAnswers(activityId) {
-  const answers = state.data.answers.filter(answer => answer.activityId === activityId);
-  state.activityAnswers = new Map(answers.map(answer => [answer.questionId, answer]));
+  const answers = state.data.answers.filter(answer => answerActivityId(answer) === String(activityId));
+  state.activityAnswers = new Map(answers.map(answer => [answerQuestionId(answer), answer]).filter(([questionId]) => Boolean(questionId)));
 }
 function syncAnswerCache(record) {
   state.activityAnswers.set(record.questionId, record);
@@ -1270,7 +1320,7 @@ function getResponseFromQuestion(questionId, question) {
   return $(`input[name="answer-${CSS.escape(questionId)}"]:checked`, card)?.value || '';
 }
 function responseIsComplete(question, response) {
-  if (question.type === 'assertion_set') return typeof response === 'string' && response.length === question.statements.length && /^[VF]+$/i.test(response);
+  if (question.type === 'assertion_set') return Array.isArray(question.statements) && typeof response === 'string' && response.length === question.statements.length && /^[VF]+$/i.test(response);
   return typeof response === 'string' && response.trim() !== '';
 }
 function getExpectedAnswer(question) {
@@ -2206,14 +2256,23 @@ async function setConfidence(questionId, confidence) {
 
 function markedQuestionCount(activity = state.currentActivity) {
   if (!activity?.id || !Array.isArray(activity.questionIds)) return 0;
-  const byQuestion = new Map();
+  const allowedIds = new Set(activity.questionIds.map(id => String(id)));
+  const markedIds = new Set();
   for (const answer of state.data.answers || []) {
-    if (answer.activityId === activity.id) byQuestion.set(String(answer.questionId), answer);
+    const questionId = answerQuestionId(answer);
+    if (answerActivityId(answer) === String(activity.id) && answer?.markedForReview === true && allowedIds.has(questionId)) {
+      markedIds.add(questionId);
+    }
   }
-  for (const [questionId, answer] of state.activityAnswers || []) {
-    if (answer?.activityId === activity.id) byQuestion.set(String(questionId), answer);
+  // loadActivityAnswers also resolves the canonical activity::question ID used by
+  // older records, so this session-scoped cache safely covers legacy answers too.
+  if (state.currentActivity?.id === activity.id) {
+    for (const [questionId, answer] of state.activityAnswers || []) {
+      const key = String(questionId);
+      if (allowedIds.has(key) && answer?.markedForReview === true) markedIds.add(key);
+    }
   }
-  return activity.questionIds.reduce((count, id) => count + (byQuestion.get(String(id))?.markedForReview === true ? 1 : 0), 0);
+  return markedIds.size;
 }
 function updateMarkedQuestionCounter() {
   const counter = $('#examMarkedCount');
@@ -2226,7 +2285,7 @@ function updateMarkedQuestionCounter() {
 async function toggleReviewMark(questionId) {
   if (!state.currentActivity) return;
   const old = state.activityAnswers.get(questionId) || answerById(`${state.currentActivity.id}::${questionId}`) || { id: `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId, response: '' };
-  const next = { ...old, markedForReview: !old.markedForReview, updatedAt: nowISO() };
+  const next = { ...old, id: old.id || `${state.currentActivity.id}::${questionId}`, activityId: state.currentActivity.id, questionId: String(questionId), markedForReview: !old.markedForReview, updatedAt: nowISO() };
   await putRecord(state.db, 'answers', next);
   syncAnswerCache(next);
   const button = document.querySelector(`[data-action="mark-review"][data-id="${CSS.escape(questionId)}"]`);
@@ -2269,7 +2328,7 @@ async function finishActivity(timeExpired = false) {
   const finishingId = state.currentActivity.id;
   state.activityResultReturnPage = null;
   if (state.finishingActivityId === finishingId) return;
-  if (!timeExpired && !confirm('Entregar esta atividade? As respostas salvas serão corrigidas e o resultado ficará no histórico.')) return;
+  if (!timeExpired && !(await confirmDialog({ title: 'Entregar atividade?', message: 'As respostas salvas serão corrigidas e o resultado ficará disponível no histórico.', confirmLabel: 'Entregar atividade', cancelLabel: 'Continuar resolvendo' }))) return;
   state.finishingActivityId = finishingId;
   clearInterval(state.activityTimer);
   const activity = { ...state.currentActivity, config: normalizeActivityConfig(state.currentActivity.config || {}) };
@@ -2423,8 +2482,11 @@ function renderPerformance() {
   const filters = { area: state.performanceArea, subject: state.performanceSubject, topic: state.performanceTopic };
   const answersByActivity = new Map();
   for (const answer of state.data.answers || []) {
-    if (!answersByActivity.has(answer.activityId)) answersByActivity.set(answer.activityId, new Map());
-    answersByActivity.get(answer.activityId).set(String(answer.questionId), answer);
+    const activityId = answerActivityId(answer);
+    const questionId = answerQuestionId(answer);
+    if (!activityId || !questionId) continue;
+    if (!answersByActivity.has(activityId)) answersByActivity.set(activityId, new Map());
+    answersByActivity.get(activityId).set(questionId, answer);
   }
   const matchesQuestion = question => Boolean(question) && (!filters.area || questionArea(question) === filters.area) && (!filters.subject || questionSubject(question) === filters.subject) && (!filters.topic || topicValues(question).some(value => normalizeSearch(value) === normalizeSearch(filters.topic)));
   const buildActivityData = activities => activities.map(activity => ({ activity, records: activityPerformanceRecords(activity, answersByActivity).filter(record => matchesQuestion(record.question)) })).filter(item => item.records.length);
@@ -2564,11 +2626,45 @@ function renderPerformance() {
   renderTriEstimate(answeredRecords.map(record => record.answer), activityData.map(item=>item.activity), filters, answersByActivity);
   } catch (error) {
     console.error('Falha ao calcular o desempenho:', error);
-    $('#performanceData')?.classList.add('hidden');
-    $('#performanceEmpty')?.classList.add('hidden');
-    $('#performanceNoResults')?.classList.add('hidden');
-    const errorPanel = $('#performanceError');
-    if (errorPanel) { errorPanel.classList.remove('hidden'); errorPanel.textContent = 'Não foi possível montar os indicadores com os dados atuais. Atualize a análise; seus registros continuam salvos.'; }
+    renderPerformanceFallback(error);
+  }
+}
+function renderPerformanceFallback(error) {
+  const activities = Array.isArray(state.data?.activities) ? state.data.activities : [];
+  const answers = Array.isArray(state.data?.answers) ? state.data.answers : [];
+  const completed = activities.filter(activity => activity?.status === 'completed');
+  const completedIds = new Set(completed.map(activity => activity.id));
+  const records = answers.filter(answer => answer && completedIds.has(answerActivityId(answer)) && answer.response !== '' && answer.response != null);
+  const correct = records.filter(answer => answer.isCorrect === true).length;
+  const wrong = records.filter(answer => answer.isCorrect === false).length;
+  const totalQuestions = completed.reduce((sum, activity) => sum + (Array.isArray(activity.questionIds) ? activity.questionIds.length : 0), 0);
+  const duration = completed.reduce((sum, activity) => sum + Math.max(0, Number(activity.durationSecs) || 0), 0);
+  const precision = records.length ? Math.round(correct / records.length * 100) : 0;
+
+  $('#performanceEmpty')?.classList.toggle('hidden', completed.length > 0);
+  $('#performanceNoResults')?.classList.add('hidden');
+  $('#performanceData')?.classList.toggle('hidden', completed.length === 0);
+  const overview = $('#performanceOverview');
+  if (overview && completed.length) {
+    overview.innerHTML = `<section class="performance-overview-card"><div class="performance-overview-main"><span class="performance-overview-label">RESUMO DO HISTÓRICO</span><strong>${precision}%</strong><small>${correct} acertos em ${records.length} respostas registradas</small><div class="performance-progress-track"><i style="width:${precision}%"></i></div></div><div class="performance-overview-counts"><div><b class="good">${correct}</b><span>Acertos</span></div><div><b class="bad">${wrong}</b><span>Erros</span></div><div><b>${Math.max(0, totalQuestions - records.length)}</b><span>Sem resposta</span></div></div></section>`;
+  }
+  const metrics = $('#performanceMetrics');
+  if (metrics && completed.length) {
+    metrics.innerHTML = `<div class="metric-card"><strong>${totalQuestions}</strong><span>Questões em atividades concluídas</span></div><div class="metric-card"><strong>${completed.length}</strong><span>Atividades concluídas</span></div><div class="metric-card"><strong>${durationLabel(duration)}</strong><span>Tempo registrado</span></div><div class="metric-card"><strong>${records.length}</strong><span>Respostas registradas</span></div><div class="metric-card"><strong>${precision}%</strong><span>Aproveitamento nas respostas</span></div>`;
+  }
+  const errorPanel = $('#performanceError');
+  if (errorPanel) {
+    errorPanel.classList.remove('hidden');
+    errorPanel.textContent = completed.length
+      ? 'Não foi possível montar todos os indicadores com os dados atuais. Um resumo do histórico foi carregado; os registros continuam preservados.'
+      : 'Não há atividades concluídas para analisar. Assim que uma atividade for entregue, o histórico aparecerá aqui.';
+    if (error?.message) errorPanel.dataset.reason = String(error.message).slice(0, 180);
+  }
+  if (completed.length) {
+    for (const id of ['confidenceStats','areaBars','subjectBars','difficultyBars','weakTopics','errorPatternList','errorReasonList','performanceTrend','studyRecommendations','activityHistory','triPanel']) {
+      const node = $(`#${id}`);
+      if (node) node.innerHTML = '<div class="empty-inline">Análise detalhada indisponível; o resumo e os registros continuam acessíveis.</div>';
+    }
   }
 }
 
@@ -2592,6 +2688,7 @@ async function refreshPerformanceSnapshot() {
   } catch (error) {
     console.error('Falha ao atualizar dados de desempenho:', error);
     if (status && state.page === 'performance') status.textContent = 'Não foi possível atualizar automaticamente. Seus dados locais não foram alterados.';
+    if (state.page === 'performance') renderPerformanceFallback(error);
   }
 }
 
@@ -2641,7 +2738,7 @@ function calculateDifficultyConsistency(records) {
 function activityPerformanceRecords(activity, answersByActivity = null) {
   const answers = answersByActivity
     ? (answersByActivity.get(activity.id) || new Map())
-    : new Map((state.data.answers || []).filter(answer => answer.activityId === activity.id).map(answer => [String(answer.questionId), answer]));
+    : new Map((state.data.answers || []).filter(answer => answerActivityId(answer) === String(activity.id)).map(answer => [answerQuestionId(answer), answer]).filter(([questionId]) => Boolean(questionId)));
   const questionIds = Array.isArray(activity?.questionIds) ? activity.questionIds : [];
   return questionIds.map(id => {
     const question = questionById(id);
@@ -2902,7 +2999,7 @@ async function deletePackageContents(key, { records: suppliedRecords = null, pac
     else updatedActivities.push({ ...activity, questionIds: filteredIds, updatedAt: nowISO() });
   }
   const answerIdsToDelete = state.data.answers.filter(answer =>
-    deletedActivityIds.has(answer.activityId) || (allQuestionIds.has(String(answer.questionId)) && state.data.activities.some(activity => activity.id === answer.activityId && ['pending', 'running', 'paused'].includes(activity.status)))
+    deletedActivityIds.has(answerActivityId(answer)) || (allQuestionIds.has(answerQuestionId(answer)) && state.data.activities.some(activity => String(activity.id) === answerActivityId(answer) && ['pending', 'running', 'paused'].includes(activity.status)))
   ).map(answer => answer.id);
   const reviewIdsToDelete = state.data.reviews.filter(review => allQuestionIds.has(String(review.questionId))).map(review => review.id);
   const aliasIdsToDelete = state.data.aliases.filter(alias => allQuestionIds.has(String(alias.questionId))).map(alias => alias.alias);
@@ -2910,7 +3007,7 @@ async function deletePackageContents(key, { records: suppliedRecords = null, pac
   if (confirmUser) {
     const name = group?.name || targetRecords[0]?.packageName || targetRecords[0]?.fileName || 'Pacote importado';
     const summary = `${name}\n\nRegistros de importação: ${targetRecords.length}\nQuestões que serão apagadas: ${allQuestionIds.size}\nQuestões encontradas no banco: ${removedQuestions.length}\nImagens sem outros vínculos: ${removableAssetIds.length}\nTextos-base sem outros vínculos: ${removableTextBaseIds.length}\n\nAs questões serão excluídas mesmo que estejam compartilhadas com outros pacotes, coleções ou favoritos. Atividades concluídas e seus resultados anteriores serão mantidos; tarefas e atividades em andamento serão ajustadas.`;
-    if (!confirm(`Excluir o pacote e todas as suas questões?\n\n${summary}\n\nEsta ação não pode ser desfeita. Faça um backup antes de continuar.`)) return false;
+    if (!(await confirmDialog({ title: 'Excluir pacote e questões?', message: `${summary}\n\nEssa ação não pode ser desfeita. Faça um backup antes de continuar.`, confirmLabel: 'Excluir pacote', cancelLabel: 'Manter pacote', danger: true }))) return false;
   }
 
   state.selectedPackageKeys.delete(normalizedKey);
@@ -3075,7 +3172,7 @@ function openTaskBuilderForIds(packageName,allIds,source) {
   const areas=[...new Set(questions.map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const subjects=[...new Set(questions.map(questionSubject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const topics=[...new Set(questions.flatMap(q=>topicValues(q)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.13.0</span></div>
+  const body=`<div class="task-builder-body"><div class="task-builder-intro"><div class="task-builder-intro-icon" aria-hidden="true">▤</div><div class="task-builder-intro-copy"><b>${ids.length} questões disponíveis</b><span>${escapeHTML(packageName)}</span></div><span class="task-builder-version">v1.15.0</span></div>
   <label class="field-label task-builder-name">Nome da tarefa<input id="packageTaskTitle" maxlength="100" value="${safeAttr(`Pacote · ${packageName}`)}"/></label>
   <label class="check-row package-enem-toggle"><input id="packageTaskEnemToggle" type="checkbox"/><span><b>Criar como prova do ENEM</b></span></label>
   <label class="schema-filter-compact"><input id="packageTaskSchemaV2Only" type="checkbox"/><span>Limitar aos pacotes schema 2.0.0 e 3.0.0</span><small>Filtro opcional</small></label>
@@ -3128,7 +3225,7 @@ function taskBuilderCandidates() {
   const difficulty=$('#packageTaskDifficulty')?.value||'';
   const includeSolved = $('#packageTaskIncludeSolved')?.checked !== false;
   const completedIds = new Set((state.data.activities || []).filter(item=>item.status==='completed').map(item=>item.id));
-  const answeredIds = new Set((state.data.answers || []).filter(answer=>completedIds.has(answer.activityId) && answer.response != null && answer.response !== '' && answer.isCorrect != null).map(answer=>String(answer.questionId)));
+  const answeredIds = new Set((state.data.answers || []).filter(answer=>completedIds.has(answerActivityId(answer)) && answer.response != null && answer.response !== '' && answer.isCorrect != null).map(answer=>answerQuestionId(answer)));
   const schemaUniverse = filterQuestionsBySchemaV2(
     draft.ids.map(id => questionById(id)).filter(Boolean),
     draft.schemaV2Only,
@@ -3302,20 +3399,21 @@ async function createPendingTaskFromIds(ids,title,source={type:'manual'}, config
   const validIds=orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if(!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0/3.0.0 para esta tarefa.' : 'Nenhuma questão disponível para criar a tarefa.');
   let taskId = makeId('activity');
   while (await getOne(state.db, 'activities', taskId)) taskId = makeId('activity');
+  await pauseRunningActivityForTaskSwitch();
   const task={id:taskId,title:String(title||'Tarefa').trim().slice(0,100)||'Tarefa',questionIds:validIds,status:'pending',createdAt:nowISO(),source,config:normalizeActivityConfig(config || activityConfigFromBuilder('saved-task')),schemaVersion:1};
   await putRecord(state.db,'activities',task); await refreshData(); pageNavigate('activity'); toast(`Tarefa adicionada com ${validIds.length} questões.`);
 }
 async function startPendingTask(id) {
   const pending=state.data.activities.find(item=>item.id===id&&item.status==='pending'); if(!pending) return;
-  const running=state.data.activities.find(item=>item.status==='running');
-  if(running){state.currentActivity=running;await loadActivityAnswers(running.id);pageNavigate('activity');return toast('Conclua ou retome a atividade em andamento antes de iniciar outra.');}
-  const started={...pending,title:String(pending.title||'Tarefa sem título'),config:normalizeActivityConfig(pending.config||{}),status:'running',startedAt:nowISO(),activeSince:nowISO(),elapsedSecs:0,updatedAt:nowISO()};
+  await pauseRunningActivityForTaskSwitch();
+  const latestPending=state.data.activities.find(item=>item.id===id&&item.status==='pending'); if(!latestPending) return toast('Esta tarefa não está mais disponível.');
+  const started={...latestPending,title:String(latestPending.title||'Tarefa sem título'),config:normalizeActivityConfig(latestPending.config||{}),status:'running',startedAt:nowISO(),activeSince:nowISO(),elapsedSecs:0,updatedAt:nowISO()};
   await putRecord(state.db,'activities',started); state.currentActivity=started; state.activityStart=Date.now();
   await refreshData(); await loadActivityAnswers(started.id); pageNavigate('activity'); renderSession(); startActivityTimer();
 }
 async function deletePendingTask(id) {
   const task=state.data.activities.find(item=>item.id===id&&item.status==='pending'); if(!task) return;
-  if(!confirm(`Excluir a tarefa "${task.title}"? As questões do banco serão preservadas.`)) return;
+  if (!(await confirmDialog({ title: 'Excluir tarefa?', message: `A tarefa “${task.title}” será removida. As questões continuarão no Banco.`, confirmLabel: 'Excluir tarefa', cancelLabel: 'Manter tarefa', danger: true }))) return;
   await deleteRecord(state.db,'activities',id); await refreshData(); toast('Tarefa removida; as questões continuam no banco.');
 }
 async function createPendingTopicTask(subject,topic) {
@@ -3431,7 +3529,7 @@ async function restoreQuestionVersion(id, versionIndex) {
   const current = questionById(id);
   const archived = current?.versionHistory?.[versionIndex];
   if (!current || !archived) return toast('Esta versão anterior não está mais disponível.');
-  if (!confirm('Restaurar esta versão da questão? A versão atual também será guardada no histórico.')) return;
+  if (!(await confirmDialog({ title: 'Restaurar versão da questão?', message: 'A versão selecionada substituirá o conteúdo atual. A versão atual será preservada no histórico.', confirmLabel: 'Restaurar versão', cancelLabel: 'Cancelar' }))) return;
   const stamp = nowISO();
   const { versionHistory: currentHistory = [], ...currentSnapshot } = current;
   const { archivedAt, archiveReason, replacedByPackage, ...restoredContent } = archived;
@@ -3494,7 +3592,7 @@ async function analyzeImport() {
     // Large packages are processed in a Worker to keep the interface responsive.
     if (typeof Worker !== 'undefined') {
       state.importWorker?.terminate?.();
-      const worker = new Worker('./js/import-worker.js?v=1.13.0', { type: 'module' });
+      const worker = new Worker('./js/import-worker.js?v=1.15.0', { type: 'module' });
       state.importWorker = worker;
       const draft = await new Promise((resolve, reject) => {
         worker.onmessage = event => event.data?.ok ? resolve(event.data.draft) : reject(new Error(event.data?.error || 'Falha ao analisar o pacote.'));
@@ -3745,6 +3843,8 @@ async function commitImport() {
     importStarted.updatedAt = nowISO();
     await writeBatch(state.db, { imports: [importStarted] });
     const mode = draft.mode; state.importDraft = null; closeModal(); if ((draft.assetBlobs || []).length) clearAssetUrlCache(); await refreshData();
+    // Imported and enriched questions join the hidden cleanup queue only after the package is fully committed.
+    await scheduleCommandDedupCleanup([...new Set(newQuestionIds)]);
     toast(`Importação concluída: ${addedCount} novas · ${enrichedCount} enriquecidas · ${replacedCount} substituídas · ${keptCount} mantidas.`);
     if (mode === 'solve' && newQuestionIds.length) await createActivityFromIds([...new Set(newQuestionIds)], `Atividade de importação · ${draft.packageName}`);
     else pageNavigate('bank');
@@ -3755,19 +3855,212 @@ async function commitImport() {
   }
 }
 
-async function createActivityFromIds(ids, title, config = null, source = null) {
-  const filteredIds = applyActivitySchemaFilter(ids, config);
-  const storedActivities = await getAll(state.db, 'activities');
-  state.data.activities = storedActivities;
-  const running = storedActivities.filter(item => item.status === 'running').sort((a,b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-  if (running) {
-    state.currentActivity = running;
-    await loadActivityAnswers(running.id);
-    pageNavigate('activity');
-    toast('Há uma atividade em andamento. Retome-a antes de iniciar outra.');
+function scheduleCommandDedupIdle(callback) {
+  if (typeof window.requestIdleCallback === 'function') {
+    return { kind: 'idle', id: window.requestIdleCallback(callback, { timeout: 1800 }) };
+  }
+  return { kind: 'timeout', id: window.setTimeout(() => callback({ didTimeout: true, timeRemaining: () => 8 }), 90) };
+}
+
+async function initializeCommandDedupQueue() {
+  if (commandDedupBulkLoaded || !state.db) return;
+  const pendingIds = await getSetting(state.db, 'commandDedupPendingIdsV1', []);
+  for (const id of Array.isArray(pendingIds) ? pendingIds : []) if (id != null && String(id)) commandDedupTargetQueue.add(String(id));
+  const saved = await getSetting(state.db, 'commandDedupScanV1', null);
+  if (saved?.version === COMMAND_DEDUP_SCAN_VERSION && saved.complete === true) {
+    commandDedupBulkComplete = true;
+    commandDedupBulkLoaded = true;
     return;
   }
-  const validIds = orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions); if (!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0/3.0.0 para esta atividade.' : 'Nenhuma questão disponível para criar a atividade.');
+  commandDedupBulkCursor = saved?.version === COMMAND_DEDUP_SCAN_VERSION ? String(saved.cursor || '') : '';
+  commandDedupBulkQueue = [...(state.data.questions || [])]
+    .filter(question => String(question.id || '').localeCompare(commandDedupBulkCursor) > 0)
+    .sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')))
+    .map(question => String(question.id));
+  commandDedupBulkLoaded = true;
+  if (!commandDedupBulkQueue.length) {
+    commandDedupBulkComplete = true;
+    await setSetting(state.db, 'commandDedupScanV1', { version: COMMAND_DEDUP_SCAN_VERSION, cursor: commandDedupBulkCursor, complete: true, completedAt: nowISO() });
+  }
+}
+
+function persistCommandDedupPendingIds({ add = [], remove = [] } = {}) {
+  const operation = commandDedupPendingPersist.then(async () => {
+    if (!state.db) return;
+    const current = await getSetting(state.db, 'commandDedupPendingIdsV1', []);
+    const pending = new Set((Array.isArray(current) ? current : []).map(String));
+    for (const id of add) if (id != null && String(id)) pending.add(String(id));
+    for (const id of remove) pending.delete(String(id));
+    await setSetting(state.db, 'commandDedupPendingIdsV1', [...pending].sort((a, b) => a.localeCompare(b)));
+  });
+  commandDedupPendingPersist = operation.catch(error => {
+    console.warn('Não foi possível atualizar a fila local da limpeza silenciosa:', error);
+  });
+  return commandDedupPendingPersist;
+}
+
+function scheduleCommandDedupCleanup(questionIds = null) {
+  if (!state.db) return Promise.resolve();
+  const addedIds = [];
+  if (Array.isArray(questionIds)) {
+    for (const id of questionIds) {
+      if (id == null || !String(id)) continue;
+      const normalizedId = String(id);
+      if (!commandDedupTargetQueue.has(normalizedId)) addedIds.push(normalizedId);
+      commandDedupTargetQueue.add(normalizedId);
+    }
+  }
+  const persisted = addedIds.length ? persistCommandDedupPendingIds({ add: addedIds }) : Promise.resolve();
+  if (!commandDedupTaskHandle && !commandDedupTaskRunning) {
+    commandDedupTaskHandle = scheduleCommandDedupIdle(() => {
+      commandDedupTaskHandle = null;
+      void runCommandDedupCleanupBatch();
+    });
+  }
+  return persisted;
+}
+
+function archiveQuestionBeforeCommandCleanup(question, cleaned, removedCharacters) {
+  const stamp = nowISO();
+  const { versionHistory = [], ...snapshot } = question;
+  const archived = {
+    ...snapshot,
+    archivedAt: stamp,
+    archiveReason: `Antes da remoção automática de comando duplicado (${removedCharacters} caracteres)`
+  };
+  return {
+    ...cleaned,
+    updatedAt: stamp,
+    versionHistory: [...(Array.isArray(versionHistory) ? versionHistory : []), archived].slice(-5)
+  };
+}
+
+async function runCommandDedupCleanupBatch() {
+  if (!state.db || commandDedupTaskRunning) return;
+  commandDedupTaskRunning = true;
+  let shouldContinue = false;
+  let retryDelay = 160;
+  let targetIds = [];
+  let bulkIds = [];
+  try {
+    await initializeCommandDedupQueue();
+    targetIds = [...commandDedupTargetQueue].slice(0, Math.ceil(COMMAND_DEDUP_BATCH_SIZE / 2));
+    targetIds.forEach(id => commandDedupTargetQueue.delete(id));
+    bulkIds = commandDedupBulkQueue.splice(0, Math.max(0, COMMAND_DEDUP_BATCH_SIZE - targetIds.length));
+    const batchIds = [...new Set([...targetIds, ...bulkIds])];
+    const candidates = [];
+
+    for (const id of batchIds) {
+      const question = await getOne(state.db, 'questions', id);
+      if (!question) continue;
+      const result = deduplicateQuestionCommand(question);
+      if (!result.changed) continue;
+      const record = archiveQuestionBeforeCommandCleanup(question, result.question, result.removedCharacters);
+      candidates.push({ id, expectedUpdatedAt: question.updatedAt || '', record });
+    }
+
+    let staleTargetIds = [];
+    if (candidates.length) {
+      const written = await writeQuestionMaintenanceBatch(state.db, candidates);
+      staleTargetIds = (written.stale || []).map(String);
+      for (const id of staleTargetIds) commandDedupTargetQueue.add(id);
+      if (written.changed?.length) {
+        const changedById = new Map(written.changed.map(question => [question.id, question]));
+        state.data.questions = (state.data.questions || []).map(question => changedById.get(question.id) || question);
+        questionMapSource = null;
+        sortedQuestionsSource = null;
+      }
+    }
+
+    if (bulkIds.length) {
+      commandDedupBulkCursor = bulkIds[bulkIds.length - 1];
+      const complete = commandDedupBulkQueue.length === 0;
+      commandDedupBulkComplete = complete;
+      await setSetting(state.db, 'commandDedupScanV1', {
+        version: COMMAND_DEDUP_SCAN_VERSION,
+        cursor: commandDedupBulkCursor,
+        complete,
+        ...(complete ? { completedAt: nowISO() } : {})
+      });
+    }
+
+    const completedTargets = targetIds.filter(id => !staleTargetIds.includes(id));
+    if (completedTargets.length) await persistCommandDedupPendingIds({ remove: completedTargets });
+    shouldContinue = commandDedupTargetQueue.size > 0 || commandDedupBulkQueue.length > 0;
+  } catch (error) {
+    // Requeue the batch. The last persisted checkpoint is intentionally left unchanged
+    // when any part of the batch fails, so the operation is safe to retry after reload.
+    targetIds.forEach(id => commandDedupTargetQueue.add(id));
+    if (bulkIds.length) commandDedupBulkQueue = [...bulkIds, ...commandDedupBulkQueue];
+    console.warn('Verificação silenciosa de comandos duplicados será retomada depois:', error);
+    retryDelay = 5000;
+    shouldContinue = true;
+  } finally {
+    commandDedupTaskRunning = false;
+  }
+  if (shouldContinue) {
+    // Yield between small batches so imports, answering, scrolling and timers stay responsive.
+    window.setTimeout(() => scheduleCommandDedupCleanup(), retryDelay);
+  }
+}
+
+async function pauseRunningActivityForTaskSwitch() {
+  if (!state.db) return null;
+  const activities = await getAll(state.db, 'activities');
+  const running = activities.filter(item => item.status === 'running')
+    .sort((a,b) => Date.parse(b.startedAt || b.createdAt) - Date.parse(a.startedAt || a.createdAt))[0];
+  if (!running) {
+    state.data.activities = activities;
+    return null;
+  }
+  if (state.intervalCorrectionPromise) {
+    try { await state.intervalCorrectionPromise; } catch (error) { console.warn('Correção automática pendente ao salvar a atividade:', error); }
+  }
+  const isLoadedSession = state.currentActivity?.id === running.id;
+  const active = isLoadedSession ? state.currentActivity : running;
+  clearInterval(state.activityTimer);
+
+  // Flush the complete in-memory answer map before changing the activity status.
+  // This protects the last response/highlights/marks even if a task switch happens
+  // immediately after the learner's most recent interaction.
+  if (isLoadedSession && state.activityAnswers && typeof state.activityAnswers.entries === 'function' && state.activityAnswers.size) {
+    const answerSnapshot = [...state.activityAnswers.entries()].map(([questionId, answer]) => ({
+      ...answer,
+      id: answer?.id || `${running.id}::${questionId}`,
+      activityId: running.id,
+      questionId: String(questionId),
+      updatedAt: answer?.updatedAt || nowISO()
+    }));
+    await writeBatch(state.db, { answers: answerSnapshot });
+    answerSnapshot.forEach(syncAnswerCache);
+  }
+
+  const paused = {
+    ...active,
+    status: 'paused',
+    activeSince: null,
+    elapsedSecs: activityElapsedSeconds(active),
+    pausedAt: nowISO(),
+    updatedAt: nowISO()
+  };
+  await putRecord(state.db, 'activities', paused);
+  state.data.activities = activities.map(item => item.id === paused.id ? paused : item);
+  if (state.currentActivity?.id === paused.id) {
+    unbindActivityNavigationSync();
+    state.currentActivity = null;
+    state.activityAnswers.clear();
+    state.activityStart = null;
+  }
+  scheduleCommandDedupCleanup();
+  toast('Atividade anterior salva. Você poderá continuar de onde parou.');
+  return paused;
+}
+
+async function createActivityFromIds(ids, title, config = null, source = null) {
+  const filteredIds = applyActivitySchemaFilter(ids, config);
+  const validIds = orderQuestionIdsWithTextBaseGroups(filteredIds, state.data.questions);
+  if (!validIds.length) return toast(activitySchemaFilterEnabled(config) ? 'Não há questões elegíveis do schema 2.0.0/3.0.0 para esta atividade.' : 'Nenhuma questão disponível para criar a atividade.');
+  await pauseRunningActivityForTaskSwitch();
   const stamp=nowISO();
   const activity = { id: makeId('activity'), title: String(title||'Atividade').trim().slice(0,100)||'Atividade', questionIds: validIds, status: 'running', createdAt: stamp, startedAt: stamp, activeSince: stamp, elapsedSecs: 0, config: normalizeActivityConfig(config || activityConfigFromBuilder('import')), ...(source?{source}:{}), schemaVersion: 1 };
   await putRecord(state.db, 'activities', activity); state.currentActivity = activity; state.activityAnswers = new Map(); state.activityStart = Date.now(); await refreshData(); pageNavigate('activity');
@@ -3854,6 +4147,8 @@ function buildBackupRecord(record, table, assetEntries, index) {
 }
 async function buildFullBackup() {
   const records = await getAllStoresSnapshot(state.db, STORES);
+  // Maintenance checkpoints are device-local and must never travel with backups.
+  records.settings = (records.settings || []).filter(item => item.key !== 'commandDedupScanV1' && item.key !== 'commandDedupPendingIdsV1');
   const assets = [];
   records.assetBlobs = records.assetBlobs.map((record,index)=>buildBackupRecord(record,'assetBlobs',assets,index));
   const databaseId = records.settings.find(item => item.key === 'databaseId')?.value;
@@ -3880,7 +4175,7 @@ async function buildIncrementalBackup() {
   let assetIndex = 0;
   for (const change of latest.values()) {
     if (change.table === 'changes' || change.table === '__checkpoint__') continue;
-    if (change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId','deletedPackagesCleanupVersion','legacyActivitiesMigrationVersion'].includes(change.id)) continue;
+    if (change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId','deletedPackagesCleanupVersion','legacyActivitiesMigrationVersion','commandDedupScanV1','commandDedupPendingIdsV1'].includes(change.id)) continue;
     if (change.action === 'delete') { incremental.push({ table: change.table, id: change.id, action: 'delete' }); continue; }
     let record = change.record;
     if (change.table === 'assetBlobs') record = await getOne(state.db, 'assetBlobs', change.id);
@@ -4058,7 +4353,7 @@ async function beginRestore(file) {
       if (backup.databaseId !== localId) throw new Error('Este backup incremental pertence a outro banco. Restaure primeiro o backup completo correspondente.');
       if (savedLocalCheckpoint == null || !Number.isSafeInteger(localCheckpoint) || localCheckpoint < 0 || backup.baseCheckpointSeq !== localCheckpoint) throw new Error('Este backup incremental não parte do último checkpoint deste dispositivo. Restaure os incrementais na sequência correta.');
       const localJournal = await getChangesSnapshot(state.db, 0);
-      const localChangesAfterCheckpoint = localJournal.changes.filter(change => (Number(change.seq) || 0) > localCheckpoint && !(change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId','deletedPackagesCleanupVersion','legacyActivitiesMigrationVersion'].includes(change.id)));
+      const localChangesAfterCheckpoint = localJournal.changes.filter(change => (Number(change.seq) || 0) > localCheckpoint && !(change.table === 'settings' && ['backupCheckpoint','lastBackupType','appVersion','databaseId','deletedPackagesCleanupVersion','legacyActivitiesMigrationVersion','commandDedupScanV1','commandDedupPendingIdsV1'].includes(change.id)));
       if (localChangesAfterCheckpoint.length) throw new Error('Este dispositivo tem alterações locais depois do último checkpoint. Gere um novo backup completo antes de continuar.');
     }
     state.restoreDraft = backup;
@@ -4079,15 +4374,15 @@ async function restoreBackup() {
     if (backup.backupType === 'full' && mode === 'replace') {
       const safety = await buildFullBackup();
       downloadBlob(safety.blob, `grafia-backup-seguranca-antes-da-restauracao-${Date.now()}.zip`);
-      if (!confirm('O download do backup de segurança foi solicitado. Verifique se o arquivo ZIP foi salvo antes de continuar. Deseja substituir o banco agora?')) return;
+      if (!(await confirmDialog({ title: 'Substituir banco local?', message: 'O backup de segurança foi solicitado. Confirme que o arquivo ZIP foi salvo antes de substituir os dados deste dispositivo.', confirmLabel: 'Substituir banco', cancelLabel: 'Manter banco atual', danger: true }))) return;
       const records = { ...backup.records };
-      records.settings = (records.settings || []).filter(item=>item.key !== 'backupCheckpoint' && item.key !== 'databaseId');
+      records.settings = (records.settings || []).filter(item => item.key !== 'backupCheckpoint' && item.key !== 'databaseId' && item.key !== 'commandDedupScanV1' && item.key !== 'commandDedupPendingIdsV1');
       records.settings.push({ key: 'databaseId', value: backup.databaseId, updatedAt: nowISO() });
       records.settings.push({ key: 'backupCheckpoint', value: backup.checkpointSeq, updatedAt: nowISO() });
       await replaceAllData(state.db, records);
       toast('Banco substituído. O backup de segurança foi baixado.');
     } else if (backup.backupType === 'full') {
-      const records = { ...backup.records, settings: (backup.records.settings || []).filter(item => !['databaseId','backupCheckpoint'].includes(item.key)) };
+      const records = { ...backup.records, settings: (backup.records.settings || []).filter(item => !['databaseId','backupCheckpoint','commandDedupScanV1','commandDedupPendingIdsV1'].includes(item.key)) };
       const report = await mergeAllData(state.db, records, state.restoreChoices);
       await setSetting(state.db, 'lastRestoreReport', report);
       if (backup.databaseId === await getSetting(state.db, 'databaseId') && (await getSetting(state.db, 'backupCheckpoint', null)) == null) await setSetting(state.db, 'backupCheckpoint', backup.checkpointSeq);
@@ -4108,7 +4403,10 @@ async function restoreBackup() {
       await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
       toast('Backup incremental aplicado.');
     }
-    state.restoreDraft = null; closeModal(); clearAssetUrlCache(); await refreshData(); pageNavigate('home');
+    state.restoreDraft = null; closeModal(); clearAssetUrlCache(); await refreshData();
+    // Restored or merged question banks are checked independently of another device's maintenance checkpoint.
+    await scheduleCommandDedupCleanup((state.data.questions || []).map(question => question.id));
+    pageNavigate('home');
   } catch (error) { toast(`A restauração não foi concluída: ${error.message}`, 6500); }
 }
 
@@ -4128,12 +4426,13 @@ async function requestPersistentStorage() {
   toast(granted ? 'O navegador concedeu armazenamento persistente.' : 'O navegador não concedeu armazenamento persistente. Continue fazendo backups.');
 }
 async function clearDatabase() {
-  if (!confirm('Apagar todas as questões, imagens, atividades, respostas, revisões, notas e configurações deste dispositivo? Esta ação não pode ser desfeita. Exporte um backup antes.')) return;
+  if (!(await confirmDialog({ title: 'Apagar dados deste dispositivo?', message: 'Todas as questões, imagens, atividades, respostas, revisões, notas e configurações locais serão apagadas. Essa ação não pode ser desfeita. Exporte um backup antes.', confirmLabel: 'Apagar todos os dados', cancelLabel: 'Manter meus dados', danger: true }))) return;
   const tx = state.db.transaction(STORES, 'readwrite');
   for (const store of STORES) tx.objectStore(store).clear();
   await new Promise((resolve,reject)=>{ tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error); tx.onerror=()=>reject(tx.error); });
   await setSetting(state.db, 'databaseId', crypto.randomUUID());
-  if (await getSetting(state.db, 'appVersion', '') !== '1.13.0') await setSetting(state.db, 'appVersion', '1.13.0');
+  commandDedupBulkLoaded = false; commandDedupBulkComplete = false; commandDedupBulkCursor = ''; commandDedupBulkQueue = []; commandDedupTargetQueue.clear();
+  if (await getSetting(state.db, 'appVersion', '') !== '1.15.0') await setSetting(state.db, 'appVersion', '1.15.0');
   state.currentActivity = null; state.activityAnswers.clear();
   clearAssetUrlCache();
   await refreshData(); pageNavigate('home'); toast('Dados locais removidos.');
@@ -4153,19 +4452,14 @@ async function pauseCurrentActivity() {
   state.activityAnswers.clear();
   state.activityStart = null;
   await refreshData(false);
+  scheduleCommandDedupCleanup();
   pageNavigate('activity');
   toast('Atividade salva.');
 }
 async function resumeSavedActivity(id) {
+  await pauseRunningActivityForTaskSwitch();
   const activity = state.data.activities.find(item => item.id === id && item.status === 'paused');
   if (!activity) return toast('Esta atividade salva não está mais disponível.');
-  const running = state.data.activities.find(item => item.status === 'running' && item.id !== id);
-  if (running) {
-    state.currentActivity = running;
-    await loadActivityAnswers(running.id);
-    pageNavigate('activity');
-    return toast('Salve ou conclua a atividade aberta antes de retomar outra.');
-  }
   const resumed = { ...activity, title:String(activity.title||'Atividade sem título'), config:normalizeActivityConfig(activity.config||{}), status: 'running', activeSince: nowISO(), resumedAt: nowISO(), updatedAt: nowISO() };
   await putRecord(state.db, 'activities', resumed);
   state.currentActivity = resumed;
@@ -4177,8 +4471,8 @@ async function resumeSavedActivity(id) {
 async function deleteSavedActivity(id) {
   const activity = state.data.activities.find(item => item.id === id && item.status === 'paused');
   if (!activity) return;
-  if (!confirm(`Excluir a atividade salva "${activity.title || 'Atividade'}"? As respostas e marcações dessa atividade serão apagadas, mas as questões continuarão no banco.`)) return;
-  const relatedAnswers = state.data.answers.filter(item => item.activityId === id).map(item => item.id);
+  if (!(await confirmDialog({ title: 'Excluir atividade salva?', message: `As respostas e marcações de “${activity.title || 'Atividade'}” serão apagadas. As questões continuarão no Banco.`, confirmLabel: 'Excluir atividade', cancelLabel: 'Manter atividade', danger: true }))) return;
+  const relatedAnswers = state.data.answers.filter(item => answerActivityId(item) === String(id)).map(item => item.id);
   if (relatedAnswers.length) await deleteRecords(state.db, 'answers', relatedAnswers);
   await deleteRecord(state.db, 'activities', id);
   await refreshData(false);
@@ -4188,9 +4482,9 @@ async function deleteSavedActivity(id) {
 async function discardCurrentActivity() {
   const activity = state.currentActivity;
   if (!activity || activity.status !== 'running') return;
-  if (!confirm('Descartar esta atividade? As respostas, grifos e marcações de alternativas desta sessão serão apagadas. Ela não entrará nas estatísticas nem no histórico de atividades concluídas.')) return;
+  if (!(await confirmDialog({ title: 'Descartar atividade?', message: 'As respostas, os grifos e as marcações desta sessão serão apagados. A atividade não entrará nas estatísticas nem no histórico de atividades concluídas.', confirmLabel: 'Descartar atividade', cancelLabel: 'Continuar resolvendo', danger: true }))) return;
   clearInterval(state.activityTimer);
-  const relatedIds = state.data.answers.filter(item => item.activityId === activity.id).map(item => item.id);
+  const relatedIds = state.data.answers.filter(item => answerActivityId(item) === String(activity.id)).map(item => item.id);
   if (relatedIds.length) await deleteRecords(state.db, 'answers', relatedIds);
   await putRecord(state.db, 'activities', { ...activity, status: 'discarded', discardedAt: nowISO(), updatedAt: nowISO() });
   state.currentActivity = null;
@@ -4427,7 +4721,7 @@ document.addEventListener('click', async event => {
   const manualPageButton = event.target.closest('[data-task-manual-page]');
   if (manualPageButton && state.importTaskDraft) { state.importTaskDraft.manualPage=Number(manualPageButton.dataset.taskManualPage)||0; renderImportTaskBuilder(); return; }
   const areaButton = event.target.closest('[data-filter-area]');
-  if (areaButton) { pageNavigate('bank'); $('#filterArea').value = areaButton.dataset.filterArea; renderBank(); return; }
+  if (areaButton) { pageNavigate('bank'); setBankTab('questions'); $('#filterArea').value = areaButton.dataset.filterArea; renderBank(); return; }
   const openQuestion = event.target.closest('[data-open-question]');
   if (openQuestion) { await openQuestionDetail(openQuestion.dataset.openQuestion); return; }
   const resultBaseLink = event.target.closest('a.base-return[href^="#result-base-"]');
@@ -4503,6 +4797,7 @@ document.addEventListener('click', async event => {
     if (action === 'open-settings') showSettings();
     else if (action === 'open-import') openImportModal();
     else if (action === 'close-modal') closeModal();
+    else if (action === 'resolve-confirmation') resolveConfirmation(actionButton.dataset.confirmed === 'true');
     else if (action === 'analyze-import') await analyzeImport();
     else if (action === 'download-template') await downloadTemplate();
     else if (action === 'edit-import-question') editImportQuestion(actionButton.dataset.id);
@@ -4588,7 +4883,7 @@ document.addEventListener('click', async event => {
     else if (action === 'new-note') openNoteEditor();
     else if (action === 'edit-note') openNoteEditor(state.data.notes.find(note=>note.id===actionButton.dataset.id));
     else if (action === 'save-note') await saveNote(actionButton.dataset.id);
-    else if (action === 'delete-note') { if (confirm('Excluir esta anotação?')) { await deleteRecord(state.db,'notes',actionButton.dataset.id); await refreshData(); } }
+    else if (action === 'delete-note') { if (await confirmDialog({ title: 'Excluir anotação?', message: 'Esta anotação será removida permanentemente da Biblioteca.', confirmLabel: 'Excluir anotação', cancelLabel: 'Manter anotação', danger: true })) { await deleteRecord(state.db,'notes',actionButton.dataset.id); await refreshData(); } }
     else if (action === 'new-collection') openCollectionEditor();
     else if (action === 'save-collection') await saveCollection();
     else if (action === 'open-collection') openCollection(actionButton.dataset.id);
@@ -4917,7 +5212,7 @@ async function initialize() {
     if (!('indexedDB' in window)) throw new Error('Este navegador não oferece IndexedDB, necessário para armazenar seu banco local.');
     state.db = await openDB();
     await migrateLegacyActivities();
-    if (await getSetting(state.db, 'appVersion', '') !== '1.13.0') await setSetting(state.db, 'appVersion', '1.13.0');
+    if (await getSetting(state.db, 'appVersion', '') !== '1.15.0') await setSetting(state.db, 'appVersion', '1.15.0');
     await refreshData(false);
     // Load a previously running activity before renderAll(). renderAll() can
     // auto-resume one itself; doing both here used to query the same answers
@@ -4929,8 +5224,10 @@ async function initialize() {
     }
     renderAll();
     scheduleLegacyPackageCleanup();
+    // Run the one-time legacy-bank scan in idle chunks; it never blocks an activity.
+    scheduleCommandDedupCleanup();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js?v=1.13.0',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
+      navigator.serviceWorker.register('./sw.js?v=1.15.0',{updateViaCache:'none'}).then(registration=>registration.update()).catch(error=>console.warn('Service Worker não registrado:',error));
     }
   } catch (error) {
     console.error(error);

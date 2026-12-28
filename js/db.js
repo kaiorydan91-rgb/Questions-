@@ -277,3 +277,37 @@ export async function countAll(db) {
   await done;
   return Object.fromEntries(names.map((name, index) => [name, counts[index]]));
 }
+
+// Applies background question-maintenance edits only when the source record
+// has not changed since it was analyzed. This prevents an idle cleanup task
+// from overwriting a question being edited in another tab.
+export async function writeQuestionMaintenanceBatch(db, candidates = []) {
+  const entries = (candidates || []).filter(item => item?.id && item?.record);
+  if (!entries.length) return { changed: [], stale: [] };
+  const tx = db.transaction(['questions', 'changes'], 'readwrite');
+  const done = transactionDone(tx);
+  const questions = tx.objectStore('questions');
+  const changes = tx.objectStore('changes');
+  const changed = [];
+  const stale = [];
+  const now = new Date().toISOString();
+
+  for (const candidate of entries) {
+    const request = questions.get(candidate.id);
+    request.onsuccess = () => {
+      const current = request.result;
+      if (!current) return;
+      if (String(current.updatedAt || '') !== String(candidate.expectedUpdatedAt || '')) {
+        stale.push(candidate.id);
+        return;
+      }
+      const record = { ...candidate.record, updatedAt: now };
+      questions.put(record);
+      changes.add({ table: 'questions', id: record.id, action: 'upsert', record, changedAt: now, reason: 'command-dedup-maintenance' });
+      changed.push(record);
+    };
+  }
+
+  await done;
+  return { changed, stale };
+}

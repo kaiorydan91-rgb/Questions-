@@ -1,5 +1,5 @@
-import { getAll } from './db.js?v=1.13.0';
-import { readZip, writeZip } from './zip.js?v=1.13.0';
+import { getAll } from './db.js?v=1.15.0';
+import { readZip, writeZip } from './zip.js?v=1.15.0';
 
 const SUBJECT_AREA = {
   'Português': 'Linguagens', 'Literatura': 'Linguagens', 'Inglês': 'Linguagens', 'Espanhol': 'Linguagens', 'Artes': 'Linguagens', 'Educação Física': 'Linguagens',
