@@ -92,11 +92,11 @@ test('intervalo de correção só aparece quando o modo por intervalo é selecio
   assert.match(app, /packageTaskEnemCorrectionIntervalRow'\)\?\.classList\.toggle\('hidden', \$\('#packageTaskEnemCorrectionMode'\)\?\.value !== 'interval'\)/);
 });
 
-test('service worker e módulos usam a versão de cache 1.13.0', () => {
-  assert.match(html, /app\.js\?v=1\.13\.0/);
-  assert.match(html, /app\.css\?v=1\.13\.0/);
-  assert.match(sw, /v1\.13\.0/);
-  assert.match(sw, /import-worker\.js\?v=1\.13\.0/);
-  assert.match(worker, /db\.js\?v=1\.13\.0/);
-  assert.match(worker, /importer\.js\?v=1\.13\.0/);
+test('service worker e módulos usam a versão de cache 1.15.0', () => {
+  assert.match(html, /app\.js\?v=1\.15\.0/);
+  assert.match(html, /app\.css\?v=1\.15\.0/);
+  assert.match(sw, /v1\.15\.0/);
+  assert.match(sw, /import-worker\.js\?v=1\.15\.0/);
+  assert.match(worker, /db\.js\?v=1\.15\.0/);
+  assert.match(worker, /importer\.js\?v=1\.15\.0/);
 });

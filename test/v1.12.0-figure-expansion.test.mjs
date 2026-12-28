@@ -73,7 +73,7 @@ test('validação e documentação descrevem os novos formatos e os limites segu
   assert.match(schema, /coefficients/);
   assert.match(schema, /mais de uma série/);
   assert.match(schema, /sem executar código/);
-  assert.match(readme, /1\.13\.0/);
+  assert.match(readme, /1\.15\.0/);
 });
 
 test('importador aceita figuras vetoriais completas nas alternativas e sinaliza dados inválidos', async () => {
@@ -143,7 +143,10 @@ test('contador de questões marcadas combina o banco e a sessão atual sem conta
       ['q4', { activityId: 'activity-A', questionId: 'q4', markedForReview: true }]
     ])
   };
-  const count = new Function('state', `${app.slice(start, end)}\nreturn markedQuestionCount;`)(state);
+  const helpersStart = app.indexOf('function answerActivityId(');
+  const helpersEnd = app.indexOf('\nfunction completedAnswers', helpersStart);
+  assert.ok(helpersStart >= 0 && helpersEnd > helpersStart);
+  const count = new Function('state', `${app.slice(helpersStart, helpersEnd)}\n${app.slice(start, end)}\nreturn markedQuestionCount;`)(state);
   assert.equal(count(), 3);
   assert.equal(count({ id: 'activity-B', questionIds: ['q3'] }), 1);
 });

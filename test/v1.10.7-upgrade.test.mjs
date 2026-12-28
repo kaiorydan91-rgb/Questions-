@@ -70,7 +70,7 @@ test('desempenho pode recarregar os dados e apresenta falha sem apagar registros
   assert.match(html, /id="performanceError"/);
   assert.match(app, /async function refreshPerformanceSnapshot\(\)/);
   assert.match(app, /getAll\(db, 'activities'\), getAll\(db, 'answers'\), getAll\(db, 'questions'\)/);
-  assert.match(app, /Não foi possível montar os indicadores com os dados atuais/);
+  assert.match(app, /Não foi possível montar todos os indicadores com os dados atuais/);
 });
 
 test('painel de erro do desempenho é removido após uma renderização bem-sucedida', () => {
@@ -80,6 +80,6 @@ test('painel de erro do desempenho é removido após uma renderização bem-suce
 });
 
 test('service worker não mistura versão nova com arquivos antigos', () => {
-  assert.match(sw, /v1\.13\.0/);
+  assert.match(sw, /v1\.15\.0/);
   assert.doesNotMatch(sw, /\?v=1\.10\.6/);
 });

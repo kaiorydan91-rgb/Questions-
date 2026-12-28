@@ -36,7 +36,7 @@ test('histórico incremental consulta somente registros posteriores ao checkpoin
 
 test('metadados de versão não são rebaixados para 1.9.2 em cada abertura', () => {
   assert.doesNotMatch(db, /value !== '1\.9\.2'/);
-  assert.match(app, /getSetting\(state\.db, 'appVersion', ''\) !== '1\.13\.0'/);
+  assert.match(app, /getSetting\(state\.db, 'appVersion', ''\) !== '1\.15\.0'/);
 });
 
 test('desempenho usa índice agrupado de respostas por atividade', () => {
@@ -96,12 +96,12 @@ test('atividade em andamento é carregada uma única vez antes da renderização
 
 test('descarte de atividade usa respostas já carregadas em vez de reler toda a store', () => {
   const discard = bodyOf(app, 'async function discardCurrentActivity()', '\nfunction getTextPoint');
-  assert.match(discard, /state\.data\.answers\.filter\(item => item\.activityId === activity\.id\)/);
+  assert.match(discard, /state\.data\.answers\.filter\(item => answerActivityId\(item\) === String\(activity\.id\)\)/);
   assert.doesNotMatch(discard, /getAll\(state\.db, 'answers'\)/);
 });
 
 test('marcador de migração é ignorado no backup incremental como metadado transitório', () => {
-  assert.match(app, /'legacyActivitiesMigrationVersion'\]\.includes\(change\.id\)/);
+  assert.match(app, /'commandDedupScanV1','commandDedupPendingIdsV1'\]\.includes\(change\.id\)/);
 });
 
 

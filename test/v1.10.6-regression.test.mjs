@@ -45,9 +45,9 @@ test('linhas selecionáveis de questões foram compactadas por CSS', () => {
   assert.match(css, /\.task-question-choice small\s*\{[^}]*font-size:8px/s);
 });
 
-test('cache e referências da versão 1.13.0 estão alinhados', () => {
-  assert.match(html, /app\.js\?v=1\.13\.0/);
-  assert.match(html, /app\.css\?v=1\.13\.0/);
-  assert.match(sw, /v1\.13\.0/);
-  assert.match(worker, /\?v=1\.13\.0/);
+test('cache e referências da versão 1.15.0 estão alinhados', () => {
+  assert.match(html, /app\.js\?v=1\.15\.0/);
+  assert.match(html, /app\.css\?v=1\.15\.0/);
+  assert.match(sw, /v1\.15\.0/);
+  assert.match(worker, /\?v=1\.15\.0/);
 });

@@ -24,7 +24,9 @@ test('revisão histórica retorna à tela de origem', () => {
 
 test('contador de marcadas usa somente as questões da atividade atual', () => {
   assert.match(app, /function markedQuestionCount\(activity = state\.currentActivity\)/);
-  assert.match(app, /byQuestion\.get\(String\(id\)\)\?\.markedForReview === true/);
+  assert.match(app, /const markedIds = new Set\(\)/);
+  assert.match(app, /state\.activityAnswers \|\| \[\]/);
+  assert.match(app, /markedIds\.add\(key\)/);
   assert.match(app, /counter\.textContent = String\(count\)/);
   assert.match(app, /id="examMarkedCount" aria-live="polite"/);
   assert.match(app, /updateMarkedQuestionCounter\(\);/);
@@ -36,11 +38,11 @@ test('contador de marcadas tem apresentação compacta e responsiva', () => {
   assert.match(css, /\.compact-item-button:focus-visible\s*\{/);
 });
 
-test('app shell, service worker e worker usam a versão 1.13.0', () => {
-  assert.match(html, /app\.js\?v=1\.13\.0/);
-  assert.match(html, /app\.css\?v=1\.13\.0/);
-  assert.match(sw, /v1\.13\.0/);
-  assert.match(sw, /import-worker\.js\?v=1\.13\.0/);
-  assert.match(worker, /db\.js\?v=1\.13\.0/);
-  assert.match(worker, /importer\.js\?v=1\.13\.0/);
+test('app shell, service worker e worker usam a versão 1.15.0', () => {
+  assert.match(html, /app\.js\?v=1\.15\.0/);
+  assert.match(html, /app\.css\?v=1\.15\.0/);
+  assert.match(sw, /v1\.15\.0/);
+  assert.match(sw, /import-worker\.js\?v=1\.15\.0/);
+  assert.match(worker, /db\.js\?v=1\.15\.0/);
+  assert.match(worker, /importer\.js\?v=1\.15\.0/);
 });

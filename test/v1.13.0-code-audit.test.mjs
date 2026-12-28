@@ -123,18 +123,19 @@ test('pontos de dispersão em tuplas são renderizados e tabela inválida é rej
 });
 
 test('cache offline inclui todas as dependências versionadas do importador', () => {
-  assert.match(index, /app\.js\?v=1\.13\.0/);
-  assert.match(sw, /\.\/js\/db\.js\?v=1\.13\.0/);
-  assert.match(sw, /\.\/js\/zip\.js\?v=1\.13\.0/);
-  assert.match(importerSource, /from '\.\/db\.js\?v=1\.13\.0'/);
-  assert.match(importerSource, /from '\.\/zip\.js\?v=1\.13\.0'/);
+  assert.match(index, /app\.js\?v=1\.15\.0/);
+  assert.match(sw, /\.\/js\/db\.js\?v=1\.15\.0/);
+  assert.match(sw, /\.\/js\/command-deduplicator\.js\?v=1\.15\.0/);
+  assert.match(sw, /\.\/js\/zip\.js\?v=1\.15\.0/);
+  assert.match(importerSource, /from '\.\/db\.js\?v=1\.15\.0'/);
+  assert.match(importerSource, /from '\.\/zip\.js\?v=1\.15\.0'/);
   assert.match(sw, /cache\.match\('\.\/index\.html'\)/);
   assert.doesNotMatch(sw, /cached \|\| caches\.match\('\.\/index\.html'\)/);
 });
 
 test('documentação descreve o Schema 3.0.0 como formato principal atual', () => {
   assert.match(readme, /schemaVersion: \"3\.0\.0\"/);
-  assert.match(readme, /versão 1\.13\.0/);
+  assert.match(readme, /versão 1\.15\.0/);
 });
 
 
