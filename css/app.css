@@ -2927,3 +2927,19 @@ body { background-attachment: scroll !important; }
 .exam-number.correct-result { color:#E0F6E8; border-color:rgba(131,201,161,.72); background:linear-gradient(145deg,rgba(47,112,78,.52),rgba(27,76,57,.66)); }
 .exam-number.answered:not(.correct-result):not(.wrong-result) { color:#DCEEFF; border-color:rgba(111,166,211,.48); background:rgba(42,91,125,.34); }
 .exam-number.review-mark { box-shadow:inset 0 -3px #E4B84F; }
+
+
+/* Grafia Questions 1.15.0 — native-looking confirmation dialogs, inside the app design. */
+.modal.confirmation-modal { width: min(540px, 100%); }
+.confirmation-modal .modal-body { padding: 21px 4px 23px; }
+.confirmation-content { display: grid; grid-template-columns: 43px minmax(0,1fr); align-items: start; gap: 14px; }
+.confirmation-icon { width: 43px; height: 43px; display: grid; place-items: center; border: 1px solid rgba(185,130,137,.3); border-radius: 14px; color: var(--peach); background: linear-gradient(145deg, rgba(185,130,137,.17), rgba(141,70,86,.13)); font: 700 23px var(--font-heading); }
+.confirmation-icon.danger { color: var(--danger); border-color: rgba(240,138,142,.28); background: rgba(240,138,142,.1); }
+.confirmation-copy { min-width: 0; color: var(--text); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.confirmation-copy p { margin: 1px 0 0; white-space: normal; }
+.confirmation-modal .modal-footer { padding-top: 15px; }
+.confirmation-modal .modal-footer .button { min-width: 128px; }
+@media (max-width: 480px) {
+  .confirmation-modal .modal-footer { display: grid; grid-template-columns: 1fr 1fr; }
+  .confirmation-modal .modal-footer .button { min-width: 0; padding-inline: 10px; }
+}
